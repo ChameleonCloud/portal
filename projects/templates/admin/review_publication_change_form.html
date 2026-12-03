@@ -1,0 +1,18 @@
+{% extends 'admin/change_form.html' %}
+
+{% block extrahead %}
+{{ block.super }}
+<script>
+  function quickApprove(approvedWith, sourceFlag) {
+    document.getElementById("id_status").value = "APPROVED";
+    document.getElementById("id_reviewed_date").value = "{% now 'Y-m-d' %}";
+    document.getElementById("id_reviewed_by").value = "{{ request.user.pk }}";
+    document.getElementById("id_checked_for_duplicates").checked = true;
+    document.querySelectorAll("select[id^='id_raw_sources-'][id$='-approved_with']").forEach(select => {
+      if (select.id.includes("__prefix__")) return;
+      select.value = approvedWith;
+      if (sourceFlag) document.getElementById(select.id.replace("approved_with", sourceFlag)).checked = true;
+    });
+  }
+</script>
+{% endblock %}

@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Count
 from django.http import HttpResponseRedirect
 from django.shortcuts import redirect
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 from django.urls import reverse, path
 from django.utils.safestring import mark_safe
 
@@ -599,14 +599,21 @@ class PublicationAdmin(ProjectFields, admin.ModelAdmin):
         (
             "Review",
             {
+                "description": (
+                    "First, look for duplicates. Then in PDF look for "
+                    "citation or acknowledgement. If neither present, then "
+                    "mark as form attestation. If the publication is from "
+                    "the Chameleon team, manually review."
+                ),
                 "fields": [
+                    "quick_review",
                     "status",
                     "reviewed_date",
                     "reviewed_by",
                     "reviewed_comment",
                     "potential_duplicate_of",
                     "checked_for_duplicates",
-                ]
+                ],
             },
         ),
         (
@@ -628,6 +635,7 @@ class PublicationAdmin(ProjectFields, admin.ModelAdmin):
         "ticket_link",
         "source_comparison",
         "source_count",
+        "quick_review",
     ]
     ordering = ["-status", "-id", "-year"]
     list_display = (
@@ -654,6 +662,7 @@ class PublicationAdmin(ProjectFields, admin.ModelAdmin):
     actions = ["mark_checked_for_duplicates", "mark_approved"]
 
     change_list_template = "admin/import_publication_changelist.html"
+    change_form_template = "admin/review_publication_change_form.html"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -862,6 +871,22 @@ class PublicationAdmin(ProjectFields, admin.ModelAdmin):
             f"<h3>Authors</h3><div>{self._to_html_list(authors)}</div>",
         ]
         return self._to_html_list(all_props)
+
+    def quick_review(self, obj):
+        return format_html_join(
+            " ",
+            '<button type="button" class="button" '
+            "onclick=\"quickApprove('{}', '{}')\">{}</button>",
+            [
+                ("form_attestation", "", "Approve: form attestation"),
+                ("publication", "cites_chameleon", "Approve: cites Chameleon"),
+                (
+                    "publication",
+                    "acknowledges_chameleon",
+                    "Approve: acknowledges Chameleon",
+                ),
+            ],
+        )
 
     def short_title(self, obj):
         max_length = 50
