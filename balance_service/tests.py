@@ -1244,7 +1244,7 @@ class BalanceServiceTest(TestCase):
 
     def _project_admin_form(self, block_gpu=None):
         request = RequestFactory().get("/")
-        request.user = self.test_requestor
+        request.user = get_user_model()(is_superuser=True)
         form_class = ProjectAdmin(Project, admin.site).get_form(request, self.project)
         if block_gpu is None:
             return form_class(instance=self.project)
