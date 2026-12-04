@@ -61,6 +61,10 @@ def dt_hours(dt):
     return dt.total_seconds() / 3600.0
 
 
+def breakdown_sus(breakdown):
+    return sum(item["count"] * item["su_factor"] for item in breakdown)
+
+
 def debug_lease_reservations(msg, lease):
     for r in lease["reservations"]:
         _r = r.copy()
@@ -238,6 +242,7 @@ class UsageEnforcer(object):
                     name=lease["name"],
                 ),
             )
+            breakdown = self.get_reservation_breakdown(reservation, lease_eval)
             new_charge = Charge(
                 allocation=alloc,
                 user=lease_eval.user,
@@ -250,7 +255,10 @@ class UsageEnforcer(object):
                 end_time=self._convert_to_localtime(
                     self._date_from_string(lease["end_date"])
                 ),
-                hourly_cost=self._get_reservation_sus(reservation, lease_eval),
+                hourly_cost=breakdown_sus(breakdown),
+                lease_id=reservation.get("lease_id"),
+                lease_name=lease["name"],
+                breakdown=breakdown,
             )
             new_charge.save()
 
@@ -304,7 +312,8 @@ class UsageEnforcer(object):
         self._check_alloc_expiration_date(new_lease, alloc, approved_alloc)
         self._check_region_end_date(new_lease, new_lease_eval)
         for reservation in new_lease["reservations"]:
-            new_hourly_cost = self._get_reservation_sus(reservation, new_lease_eval)
+            breakdown = self.get_reservation_breakdown(reservation, new_lease_eval)
+            new_hourly_cost = breakdown_sus(breakdown)
             if not end_date_changed:
                 # check if hourly_cost changed
                 old_reservation = [
@@ -352,6 +361,9 @@ class UsageEnforcer(object):
                     self._date_from_string(new_lease["end_date"])
                 ),
                 hourly_cost=new_hourly_cost,
+                lease_id=reservation.get("lease_id", old_lease.get("id")),
+                lease_name=new_lease.get("name", old_lease.get("name")),
+                breakdown=breakdown,
             )
             new_charge.save()
 
@@ -403,28 +415,39 @@ class UsageEnforcer(object):
             return DEFAULT_SU_FACTOR
         return float(su_factor)
 
-    def _get_reservation_sus(self, reservation, lease_eval):
+    def get_reservation_breakdown(self, reservation, lease_eval):
+        """Hourly SUs of a reservation's allocations, grouped by class and rate"""
         resource_type = reservation["resource_type"]
-        allocations = reservation["allocations"]
+        class_property = RESOURCE_CLASS_PROPERTY.get(resource_type)
         su_factors = list(ConfigVariable.objects.filter(key="su_factor"))
-        if resource_type == "flavor:instance":
-            # There is 1 allocation per reservation["amount"]
-            running_total = 0
-            for alloc in allocations:
-                su_factor = self._get_su_factor(
-                    su_factors, alloc, reservation, lease_eval
-                )
+        groups = collections.defaultdict(list)
+        # For flavors there is 1 allocation per reservation["amount"]
+        for alloc in reservation["allocations"]:
+            su_factor = self._get_su_factor(su_factors, alloc, reservation, lease_eval)
+            if resource_type == "flavor:instance":
                 # What propotion of the host is being used by this reservation
-                host_usage = reservation["vcpus"] / alloc.get(
+                su_factor *= reservation["vcpus"] / alloc.get(
                     "vcpus", reservation["vcpus"]
                 )
-                running_total += su_factor * host_usage
-            return running_total
-        else:
-            return sum(
-                self._get_su_factor(su_factors, a, reservation, lease_eval)
-                for a in allocations
-            )
+            resource_class = alloc.get(class_property) if class_property else None
+            groups[resource_class, su_factor].append(alloc)
+        return [
+            {
+                "resource_type": resource_type,
+                "resource_class": resource_class,
+                "count": len(allocs),
+                "su_factor": su_factor,
+                "hosts": [
+                    {"uid": a["hypervisor_hostname"], "name": a.get("node_name")}
+                    for a in allocs
+                    if resource_type == "physical:host" and "hypervisor_hostname" in a
+                ],
+            }
+            for (resource_class, su_factor), allocs in groups.items()
+        ]
+
+    def _get_reservation_sus(self, reservation, lease_eval):
+        return breakdown_sus(self.get_reservation_breakdown(reservation, lease_eval))
 
     def _total_su_factor(self, lease_values, lease_eval):
         """Gets the total SUs for the lease.

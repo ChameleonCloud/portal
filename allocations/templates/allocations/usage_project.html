@@ -1,0 +1,55 @@
+<tbody class="usage-project usage-expanded{% if inactive %} usage-inactive{% endif %}">
+  {% with a=project.allocation %}
+  <tr class="active usage-project-row">
+    <td class="text-nowrap">
+      {% if project.leases %}
+      <a href="#" role="button" data-usage-toggle="usage-expanded" data-usage-target="tbody" aria-expanded="true" aria-label="Leases in {{ project.title }}"><i class="fa fa-caret-right fa-fw"></i></a>
+      {% else %}
+      <i class="fa fa-fw"></i>
+      {% endif %}
+      <a href="{% url 'projects:view_project' project.id %}" class="usage-title" title="{{ project.title }}"><strong>{{ project.title }}</strong></a>
+      <small class="text-muted">{{ project.charge_code }} · <a href="{% url 'usage_history' project.id %}">History</a></small>
+    </td>
+    <td class="text-nowrap">
+      {% if a %}{{ a.status|capfirst }}{% else %}No allocation{% endif %}
+      {% if project.expires_in_days is not None %}
+      <div class="small text-danger"><strong>Expires in {{ project.expires_in_days }} day{{ project.expires_in_days|pluralize }}</strong></div>
+      {% endif %}
+      {% for other in project.other_allocations %}
+      <div class="small text-muted">+ {{ other.status }} allocation</div>
+      {% endfor %}
+    </td>
+    <td class="text-nowrap">
+      {% if a.end %}
+      <span data-toggle="tooltip" title="{{ a.start|date:'M j, Y' }} – {{ a.end|date:'M j, Y' }}">
+        {% if a.status == "inactive" %}Ended {{ a.end|date:"M j, Y" }}{% elif a.status == "approved" %}Starts {{ a.start|date:"M j, Y" }}{% else %}Ends {{ a.end|date:"M j, Y" }}{% endif %}
+      </span>
+      {% else %}—{% endif %}
+    </td>
+    <td></td>
+    <td></td>
+    <td class="text-right text-nowrap">
+      {% if a.allocated is not None %}{{ a.allocated|floatformat:"-1g" }}{% else %}—{% endif %}
+      {% if project.sus_left is not None %}
+      <div class="small text-muted">{{ project.sus_left|floatformat:"-1g" }} left</div>
+      {% endif %}
+    </td>
+    <td>
+      {% if a.allocated %}{% include "allocations/usage_bar.html" with used=a.used encumbered=a.encumbered total=a.allocated %}{% else %}—{% endif %}
+    </td>
+  </tr>
+  {% endwith %}
+  {% for lease in project.leases %}
+    {% include "allocations/usage_lease.html" %}
+  {% endfor %}
+  {% if project.completed_leases %}
+  <tr>
+    <td colspan="7" class="usage-toggle-completed">
+      <a href="#" role="button" data-usage-toggle="usage-show-completed" data-usage-target="tbody" aria-expanded="false">
+        <span class="usage-when-closed">Show {{ project.completed_leases }} completed lease{{ project.completed_leases|pluralize }}</span>
+        <span class="usage-when-open">Hide completed leases</span>
+      </a>
+    </td>
+  </tr>
+  {% endif %}
+</tbody>

@@ -1387,6 +1387,51 @@ class BalanceServiceTest(TestCase):
             )
         self.assertEqual(sus, 2)
 
+    def test_reservation_breakdown_groups_by_class_and_rate(self):
+        self._su_factor(2, resource_class="gpu_rtx_6000")
+        self._su_factor(3, resource_name="P3-GPU-002")
+
+        def host(name, node_type):
+            return {
+                "hypervisor_hostname": f"uuid-{name}",
+                "node_name": name,
+                "node_type": node_type,
+            }
+
+        reservation = {
+            "resource_type": "physical:host",
+            "allocations": [
+                host("P3-GPU-001", "gpu_rtx_6000"),
+                host("P3-GPU-003", "gpu_rtx_6000"),
+                host("P3-GPU-002", "gpu_rtx_6000"),
+                host("P3-CPU-001", "compute_skylake"),
+            ],
+        }
+        lease_eval = LeaseEval(
+            self.project, self.test_requestor, "CHI@UC", 1, None, None
+        )
+        breakdown = UsageEnforcer(MagicMock()).get_reservation_breakdown(
+            reservation, lease_eval
+        )
+        self.assertEqual(
+            [
+                (
+                    i["resource_class"],
+                    i["count"],
+                    i["su_factor"],
+                    [h["name"] for h in i["hosts"]],
+                )
+                for i in breakdown
+            ],
+            [
+                ("gpu_rtx_6000", 2, 2, ["P3-GPU-001", "P3-GPU-003"]),
+                ("gpu_rtx_6000", 1, 3, ["P3-GPU-002"]),
+                ("compute_skylake", 1, 1, ["P3-CPU-001"]),
+            ],
+        )
+        sus = self._reservation_sus("physical:host", *reservation["allocations"])
+        self.assertEqual(sus, 8)
+
 
 AUTH_URL = "https://chi.uc.example.org:5000/v3"
 SERVICE_TOKEN = "gAAAAABblazar-service-token"
@@ -1701,6 +1746,31 @@ class BalanceServiceAPITest(TestCase):
         self.assertEqual(charge.hourly_cost, 3)
         self.assertEqual(charge.start_time, self.now)
         self.assertEqual(charge.end_time, self.now + timedelta(days=1))
+        self.assertEqual(charge.lease_id, LEASE_ID)
+        self.assertEqual(charge.lease_name, "my-lease")
+        self.assertEqual(
+            charge.breakdown,
+            [
+                {
+                    "resource_type": "physical:host",
+                    "resource_class": "compute_skylake",
+                    "count": 1,
+                    "su_factor": 1.0,
+                    "hosts": [
+                        {"uid": CPU_HOST["hypervisor_hostname"], "name": "P3-CPU-001"}
+                    ],
+                },
+                {
+                    "resource_type": "physical:host",
+                    "resource_class": "gpu_rtx_6000",
+                    "count": 1,
+                    "su_factor": 2.0,
+                    "hosts": [
+                        {"uid": GPU_HOST["hypervisor_hostname"], "name": "P3-GPU-001"}
+                    ],
+                },
+            ],
+        )
 
     def test_check_create_prices_flavor_by_vcpu_share(self):
         ConfigVariable.objects.create(key="su_factor", value=0.96, flavor_id="4")
@@ -1781,6 +1851,8 @@ class BalanceServiceAPITest(TestCase):
         self.assertEqual(new.start_time, self.now)
         self.assertEqual(new.end_time, self.now + timedelta(days=1, hours=23))
         self.assertEqual(new.hourly_cost, old.hourly_cost)
+        self.assertEqual((new.lease_id, new.lease_name), (LEASE_ID, "my-lease"))
+        self.assertEqual(new.breakdown, old.breakdown)
 
     def test_check_update_denies_extension_beyond_balance(self):
         self.allocation.su_allocated = 30

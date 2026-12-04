@@ -1,10 +1,29 @@
+from collections import defaultdict
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core import validators
 from django.core.exceptions import ValidationError
-from django.http import HttpResponse, JsonResponse, HttpResponseForbidden
+from django.core.paginator import Paginator
+from django.db.models import F
+from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.shortcuts import get_object_or_404, render
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.timesince import timesince, timeuntil
+from django.views.decorators.http import require_GET
+from allocations.models import Charge
+from balance_service.enforcement.usage_enforcement import (
+    LeaseEval,
+    UsageEnforcer,
+    breakdown_sus,
+)
+from balance_service.utils import su_calculators
+from chameleon.decorators import allow_cross_origin
 from projects.models import Project
+from util.keycloak_client import KeycloakClient
 from util.project_allocation_mapper import ProjectAllocationMapper
 
 import logging
@@ -53,6 +72,277 @@ def view_project(request, charge_code):
         "has_pending_allocation": is_waiting,
     }
     return JsonResponse(data)
+
+
+def _not_logged_in():
+    return JsonResponse({"error": "Not logged in"}, status=401)
+
+
+def _project_summaries(request):
+    """The user's projects, with their current allocations or else the last one"""
+    projects = ProjectAllocationMapper(request).get_user_projects(
+        request.user, alloc_status=["active", "approved", "pending", "inactive"]
+    )
+
+    def summary(p):
+        # Allocations are newest first, so without a current one the first is
+        # the last to expire
+        current = [a for a in p["allocations"] if a["status"] != "Inactive"]
+        return {
+            "id": p["id"],
+            "charge_code": p["chargeCode"],
+            "title": p["title"],
+            "nickname": p["nickname"],
+            "allocations": [
+                {
+                    "status": a["status"].lower(),
+                    "start": a["start"],
+                    "end": a["end"],
+                    "allocated": a["computeAllocated"],
+                    "used": a["computeUsed"],
+                    "encumbered": a["computePending"],
+                }
+                for a in current or p["allocations"][:1]
+            ],
+        }
+
+    return [summary(p) for p in projects]
+
+
+@allow_cross_origin
+@require_GET
+def allocations_summary(request):
+    if not request.user.is_authenticated:
+        return _not_logged_in()
+    return JsonResponse({"projects": _project_summaries(request)})
+
+
+def _lease_summaries(charge_codes, ended_after=None):
+    """Leases charged to the given projects, built from their charges"""
+    # A lease deleted before it starts leaves a charge that ends before it starts
+    charges = Charge.objects.filter(
+        allocation__project__charge_code__in=charge_codes,
+        end_time__gt=F("start_time"),
+    )
+    if ended_after:
+        charges = charges.filter(end_time__gte=ended_after)
+    charges = charges.select_related("allocation__project", "user").order_by(
+        "start_time"
+    )
+    leases = {}
+    for charge in charges:
+        lease = leases.setdefault(
+            charge.lease_id or charge.resource_id,
+            {
+                "id": charge.lease_id,
+                "name": charge.lease_name,
+                "project": charge.allocation.project.charge_code,
+                "owner": charge.user.username,
+                "region": charge.region_name,
+                "start": charge.start_time,
+                "end": charge.end_time,
+                "total_sus": 0,
+                "used_sus": 0,
+                "reservations": {},
+            },
+        )
+        lease["end"] = max(lease["end"], charge.end_time)
+        lease["total_sus"] += su_calculators.get_total_sus(charge)
+        lease["used_sus"] += su_calculators.get_used_sus(charge)
+        # Charges are in start order, so the last one has the current rate
+        lease["reservations"][charge.resource_id] = {
+            "id": charge.resource_id,
+            "resource_type": charge.resource_type,
+            "hourly_cost": charge.hourly_cost,
+            "breakdown": charge.breakdown,
+        }
+    for lease in leases.values():
+        lease["reservations"] = list(lease["reservations"].values())
+    return list(leases.values())
+
+
+@allow_cross_origin
+@require_GET
+def allocations_estimate(request):
+    """SUs a lease would cost, priced the way enforcement charges it"""
+    try:
+        region = request.GET["region"]
+        hours = float(request.GET["hours"])
+        reservations = [
+            {
+                "resource_type": "physical:host",
+                "allocations": [{"node_type": node_type}] * int(count),
+            }
+            for node_type, _, count in (
+                host.rpartition(":") for host in request.GET.getlist("host")
+            )
+        ]
+        networks = int(request.GET.get("networks", 0))
+    except (KeyError, ValueError):
+        return JsonResponse(
+            {"error": "Expected region, hours and host=<node_type>:<count>"},
+            status=400,
+        )
+    if networks:
+        reservations.append(
+            {"resource_type": "network", "allocations": [{}] * networks}
+        )
+
+    project = Project()
+    charge_code = request.GET.get("project")
+    if charge_code:
+        if not request.user.is_authenticated:
+            return _not_logged_in()
+        if charge_code not in KeycloakClient().get_user_projects_by_user(request.user):
+            return JsonResponse({"error": f"Not a member of {charge_code}"}, status=403)
+        project = Project.objects.get(charge_code=charge_code)
+
+    enforcer = UsageEnforcer(None)
+    lease_eval = LeaseEval(project, request.user, region, hours, None, None)
+    breakdown = [
+        item
+        for reservation in reservations
+        for item in enforcer.get_reservation_breakdown(reservation, lease_eval)
+    ]
+    hourly_sus = breakdown_sus(breakdown)
+    data = {
+        "breakdown": breakdown,
+        "hourly_sus": hourly_sus,
+        "total_sus": hourly_sus * hours,
+    }
+    alloc = project.pk and su_calculators.get_active_allocation(project)
+    if alloc:
+        approved = su_calculators.get_consecutive_approved_allocation(project, alloc)
+        data["remaining_sus"] = enforcer.get_remaining_balance(project.id)
+        data["allocation_end"] = (approved or alloc).expiration_date
+    return JsonResponse(data)
+
+
+HISTORY_PAGE_SIZE = 1000
+ALLOCATION_STATUSES = ["active", "approved", "pending", "inactive"]
+LEASE_STATUSES = ["active", "pending", "completed"]
+RESOURCE_LABELS = {
+    "physical:host": "host",
+    "flavor:instance": "VM",
+    "network": "network segment",
+    "virtual:floatingip": "floating IP",
+    "device": "device",
+}
+
+
+def _lease_items(lease):
+    """A lease's hourly cost, one row per resource class and rate"""
+    items = []
+    for r in lease["reservations"]:
+        label = RESOURCE_LABELS.get(r["resource_type"], r["resource_type"])
+        if not r["breakdown"]:
+            items.append(
+                {
+                    "resource": f"{label} reservation",
+                    "hosts": "",
+                    "rate": None,
+                    "subtotal": r["hourly_cost"],
+                }
+            )
+        for item in r["breakdown"] or []:
+            # A VM's resource class is the node type of the host it runs on
+            name = (
+                item["resource_class"]
+                if item["resource_class"] and r["resource_type"] != "flavor:instance"
+                else label
+            )
+            items.append(
+                {
+                    "resource": f"{item['count']} × {name}",
+                    "hosts": ", ".join(h["name"] or h["uid"] for h in item["hosts"]),
+                    "rate": item["su_factor"],
+                    "subtotal": item["count"] * item["su_factor"],
+                }
+            )
+    return items
+
+
+def _lease_timing(lease, now):
+    """The lease's status, and how long until it starts or ends, or since it ended"""
+    if lease["end"] <= now:
+        return "completed", timesince(lease["end"], now, depth=2)
+    if lease["start"] > now:
+        return "pending", timeuntil(lease["start"], now, depth=2)
+    return "active", timeuntil(lease["end"], now, depth=2)
+
+
+def _annotate_leases(leases, now):
+    """Add what the usage templates show for each lease"""
+    for lease in leases:
+        lease["status"], lease["relative"] = _lease_timing(lease, now)
+        lease["hours"] = (lease["end"] - lease["start"]) / timedelta(hours=1)
+        lease["encumbered_sus"] = lease["total_sus"] - lease["used_sus"]
+        lease["hourly_sus"] = sum(r["hourly_cost"] for r in lease["reservations"])
+        lease["items"] = _lease_items(lease)
+    return leases
+
+
+@login_required
+def usage(request):
+    now = timezone.now()
+    charge_codes = KeycloakClient().get_user_projects_by_user(request.user)
+    leases = defaultdict(list)
+    recent_leases = _lease_summaries(charge_codes, now - timedelta(days=7))
+    for lease in _annotate_leases(recent_leases, now):
+        leases[lease["project"]].append(lease)
+
+    recent, inactive = [], []
+    for p in _project_summaries(request):
+        allocations = sorted(
+            p["allocations"], key=lambda a: ALLOCATION_STATUSES.index(a["status"])
+        )
+        for alloc in allocations:
+            alloc["start"] = alloc["start"] and parse_datetime(alloc["start"])
+            alloc["end"] = alloc["end"] and parse_datetime(alloc["end"])
+        a = p["allocation"] = allocations[0] if allocations else None
+        p["other_allocations"] = allocations[1:]
+        if a and a["status"] == "active":
+            p["sus_left"] = a["allocated"] - a["used"] - a["encumbered"]
+            days_left = a["end"] and (a["end"] - now).days
+            if days_left is not None and 0 <= days_left < 30:
+                p["expires_in_days"] = days_left
+        p["leases"] = sorted(
+            leases[p["charge_code"]],
+            key=lambda lease: (LEASE_STATUSES.index(lease["status"]), lease["start"]),
+        )
+        p["completed_leases"] = sum(
+            lease["status"] == "completed" for lease in p["leases"]
+        )
+        recently_active = any(
+            alloc["status"] != "inactive"
+            or (alloc["end"] and alloc["end"] > now - timedelta(days=30))
+            for alloc in allocations
+        )
+        (recent if recently_active else inactive).append(p)
+
+    return render(
+        request,
+        "allocations/usage.html",
+        {"projects": recent, "inactive_projects": inactive},
+    )
+
+
+@login_required
+def usage_history(request, project_id):
+    project = get_object_or_404(Project, pk=project_id)
+    charge_codes = KeycloakClient().get_user_projects_by_user(request.user)
+    if project.charge_code not in charge_codes:
+        raise Http404
+    leases = sorted(
+        _lease_summaries([project.charge_code]),
+        key=lambda lease: lease["start"],
+        reverse=True,
+    )
+    page = Paginator(leases, HISTORY_PAGE_SIZE).get_page(request.GET.get("page"))
+    _annotate_leases(page.object_list, timezone.now())
+    return render(
+        request, "allocations/usage_history.html", {"project": project, "page": page}
+    )
 
 
 @login_required
