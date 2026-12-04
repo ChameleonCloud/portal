@@ -1,21 +1,19 @@
 import logging
-from fnmatch import fnmatchcase
 from urllib.parse import urlsplit
 
-from django.conf import settings
 from django.contrib.auth.models import User
 from django.urls import reverse
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.http import JsonResponse
 from django.shortcuts import render, redirect
 from django.utils import timezone
-from django.utils.cache import patch_vary_headers
 from django.views.decorators.cache import cache_page
 from django.views.decorators.http import require_http_methods
 from djangoRT import rtUtil
 from mozilla_django_oidc.views import OIDCAuthenticationRequestView
 import requests
 
+from chameleon.decorators import allow_cross_origin
 from chameleon.edge_hw_discovery_api import EDGE_HW_API
 from .models import Dataset, DatasetDownloadEvent, Institution
 from user_news.models import Outage
@@ -125,15 +123,9 @@ def featured_json(request):
     return JsonResponse(featured, safe=False)
 
 
+@allow_cross_origin
 def site_header(request):
-    response = render(request, "includes/header.html")
-    origin = request.headers.get("Origin")
-    allowed = settings.SITE_HEADER_ALLOWED_ORIGINS
-    if origin and any(fnmatchcase(origin, pattern) for pattern in allowed):
-        response["Access-Control-Allow-Origin"] = origin
-        response["Access-Control-Allow-Credentials"] = "true"
-    patch_vary_headers(response, ["Origin"])
-    return response
+    return render(request, "includes/header.html")
 
 
 @login_required

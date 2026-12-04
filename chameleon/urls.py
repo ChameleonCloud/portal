@@ -13,6 +13,7 @@ from django.views.generic import RedirectView, TemplateView
 from django.urls import reverse, reverse_lazy, path, re_path, include
 from user_news.views import OutageDetailView, OutageFeed, OutageListView
 
+from allocations import views as allocations_views
 from chameleon import os_login as chameleon_os_login
 from chameleon import views as chameleon_views
 from djangoRT import views as djangoRT_views
@@ -59,6 +60,7 @@ urlpatterns = [
     # Legacy account endpoints
     path("user/", include("tas.urls", namespace="tas")),
     path("user/dashboard/", chameleon_views.dashboard, name="dashboard"),
+    path("user/usage/", allocations_views.usage, name="usage"),
     path(
         "feed.xml",
         RedirectView.as_view(permanent=True, url=reverse_lazy("user_news:feed")),
@@ -81,6 +83,16 @@ urlpatterns = [
     path("user/projects/", include("projects.urls", namespace="projects")),
     path("user/help/", include("djangoRT.urls", namespace="djangoRT")),
     path("api/balance_service/", include("balance_service.urls")),
+    path(
+        "api/allocations/summary/",
+        allocations_views.allocations_summary,
+        name="allocations_summary",
+    ),
+    path(
+        "api/allocations/estimate/",
+        allocations_views.allocations_estimate,
+        name="allocations_estimate",
+    ),
     path("trovi-launcher/", include("trovi_launcher.urls")),
     # mailing list resource for mailman autosubscribe
     path(

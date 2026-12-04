@@ -93,6 +93,10 @@ class UserMenu(CMSAttachMenu):
         nodes.append(n)
 
         menu_id += 1
+        n = NavigationNode(_("Usage"), reverse("usage"), menu_id, dashboard_id)
+        nodes.append(n)
+
+        menu_id += 1
         n = NavigationNode(_("Outages"), reverse("outage_list"), menu_id, dashboard_id)
         nodes.append(n)
 

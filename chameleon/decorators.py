@@ -1,11 +1,13 @@
 """View Decorators for termsandconditions module"""
 
 import urllib.parse
+from fnmatch import fnmatchcase
 from functools import wraps
 from django.conf import settings
 from django.contrib.auth.decorators import user_passes_test
 from django.urls import reverse
 from django.http import HttpResponseRedirect, QueryDict
+from django.utils.cache import patch_vary_headers
 from termsandconditions.models import TermsAndConditions, UserTermsAndConditions
 
 
@@ -63,3 +65,23 @@ def anonymous_required(function=None, redirect_url="/"):
     if function:
         return actual_decorator(function)
     return actual_decorator
+
+
+def allow_cross_origin(view_func):
+    """
+    Decorator for views that pages on SITE_HEADER_ALLOWED_ORIGINS may fetch
+    with the user's cookies.
+    """
+
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        response = view_func(request, *args, **kwargs)
+        origin = request.headers.get("Origin")
+        allowed = settings.SITE_HEADER_ALLOWED_ORIGINS
+        if origin and any(fnmatchcase(origin, pattern) for pattern in allowed):
+            response["Access-Control-Allow-Origin"] = origin
+            response["Access-Control-Allow-Credentials"] = "true"
+        patch_vary_headers(response, ["Origin"])
+        return response
+
+    return _wrapped_view
