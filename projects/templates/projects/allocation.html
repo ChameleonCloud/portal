@@ -70,9 +70,9 @@
       {% endif %}
       <button class="btn btn-xs btn-block" {% if alloc.status != 'Approved' and alloc.status != 'Active' and alloc.status != 'Inactive' %}disabled{%endif%}>
         {% if alloc.status != 'Approved' and alloc.status != 'Active' and alloc.status != 'Inactive' %}
-        View Charges
+        View Usage
         {% else %}
-        <a class="open-charge" href="{% url 'projects:view_charge' alloc.id %}" data-charge-popup-url="{% url 'projects:view_charge' alloc.id %}">View Charge</a>
+        <a href="{% url 'usage_history' project.id %}">View Usage</a>
         {% endif %}
       </button>
     </div>

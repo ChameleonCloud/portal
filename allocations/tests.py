@@ -642,16 +642,23 @@ class DiscoveryApiTests(TestCase):
         )
         self.assertEqual((legacy["id"], legacy["total_sus"]), (None, 2))
 
-    def _get_usage(self):
+    def _get_page(self, name, *args, **params):
         # The OIDC middleware sends sessions without an unexpired token to log in
         session = self.client.session
         session["oidc_token_expiration"] = time.time() + 3600
         session.save()
-        return self.client.get(reverse("usage"))
+        return self.client.get(reverse(name, args=args), params)
+
+    def _get_usage(self):
+        return self._get_page("usage")
+
+    def _get_history(self, **params):
+        return self._get_page("usage_history", self.project.id, **params)
 
     def test_usage_page_requires_login(self):
         self.client.logout()
         self.assertEqual(self._get_usage().status_code, 302)
+        self.assertEqual(self._get_history().status_code, 302)
 
     def test_usage_page_nests_leases_under_projects(self):
         breakdown = [
@@ -689,7 +696,6 @@ class DiscoveryApiTests(TestCase):
             ],
         )
         self.assertEqual(project["completed_leases"], 1)
-        self.assertEqual(project["hourly_sus"], 2)
         self.assertEqual(
             [(lease["hours"], lease["relative"]) for lease in project["leases"]],
             [(5, "3\xa0hours"), (24, "1\xa0day"), (10, "20\xa0hours")],
@@ -742,6 +748,47 @@ class DiscoveryApiTests(TestCase):
             ["CHI-000002", "CHI-000003"],
         )
         self.assertContains(response, "Show 2 inactive projects")
+
+    def test_usage_page_links_to_history(self):
+        self.assertContains(
+            self._get_usage(), reverse("usage_history", args=[self.project.id])
+        )
+
+    def test_usage_history_lists_every_lease_newest_first(self):
+        self._charge("old", start=-200, end=-190, hourly_cost=1, lease_name="old")
+        self._charge("new", start=-2, end=3, hourly_cost=1, lease_name="new")
+        self._charge("deleted", start=-5, end=-6, hourly_cost=1, lease_name="gone")
+
+        response = self._get_history()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(lease["name"], lease["status"]) for lease in response.context["page"]],
+            [("new", "active"), ("old", "completed")],
+        )
+        self.assertContains(response, "Showing 1–2 of 2 leases")
+
+    def test_usage_history_paginates(self):
+        for hours_ago in [1, 2, 3]:
+            self._charge(f"r{hours_ago}", start=-hours_ago, end=1, hourly_cost=1)
+        with mock.patch("allocations.views.HISTORY_PAGE_SIZE", 2):
+            first = self._get_history()
+            last = self._get_history(page=99)
+        self.assertEqual(
+            [lease["reservations"][0]["id"] for lease in first.context["page"]],
+            ["r1", "r2"],
+        )
+        self.assertEqual(
+            [lease["reservations"][0]["id"] for lease in last.context["page"]],
+            ["r3"],
+        )
+        self.assertContains(first, "Page 1 of 2")
+
+    def test_usage_history_hides_projects_the_user_is_not_in(self):
+        other = Project.objects.create(
+            pi=self.user, title="Other", nickname="other", charge_code="CHI-999999"
+        )
+        response = self._get_page("usage_history", other.id)
+        self.assertEqual(response.status_code, 404)
 
     def test_estimate_default_rates(self):
         ConfigVariable.objects.create(

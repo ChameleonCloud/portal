@@ -1,0 +1,72 @@
+.usage-table:not(.usage-show-inactive) .usage-inactive,
+.usage-project:not(.usage-expanded) > tr:not(.usage-project-row),
+.usage-project:not(.usage-show-completed) .usage-completed,
+.usage-lease:not(.usage-open) + .usage-details,
+[aria-expanded="true"] > .usage-when-closed,
+[aria-expanded="false"] > .usage-when-open {
+  display: none;
+}
+
+[aria-expanded="true"] > .fa-caret-right {
+  transform: rotate(90deg);
+}
+
+.usage-table [data-toggle="tooltip"] {
+  border-bottom: 1px dotted;
+  cursor: help;
+}
+
+.usage-table > tbody > tr > td.usage-lease-name {
+  padding-left: 2.5em;
+}
+
+.usage-table > tbody > tr > td.usage-toggle-completed {
+  padding-left: 3.5em;
+}
+
+.usage-table > tbody > tr > td.usage-details-cell {
+  padding: 0 1em 1em 4.5em;
+}
+
+.usage-history > tbody > tr > td.usage-lease-name {
+  padding-left: 5px;
+}
+
+.usage-history > tbody > tr > td.usage-details-cell {
+  padding-left: 2em;
+}
+
+.usage-items {
+  margin-bottom: 0;
+}
+
+.usage-title {
+  display: inline-block;
+  max-width: 15em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.usage-bar {
+  height: 6px;
+  min-width: 120px;
+  margin: 6px 0 2px;
+}
+
+.usage-key {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+  border-radius: 2px;
+}
+
+.usage-key-used {
+  background-color: #9ad61a;
+}
+
+.usage-key-encumbered {
+  background-color: #f0ad4e;
+}
