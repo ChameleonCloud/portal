@@ -1,0 +1,132 @@
+{% extends 'layout/user.html' %}
+
+{% block title %}Usage{% endblock %}
+
+{% block content %}
+
+<style>
+  .usage-table:not(.usage-show-inactive) .usage-inactive,
+  .usage-project:not(.usage-expanded) > tr:not(.usage-project-row),
+  .usage-project:not(.usage-show-completed) .usage-completed,
+  .usage-lease:not(.usage-open) + .usage-details,
+  [aria-expanded="true"] > .usage-when-closed,
+  [aria-expanded="false"] > .usage-when-open {
+    display: none;
+  }
+  [aria-expanded="true"] > .fa-caret-right {
+    transform: rotate(90deg);
+  }
+  .usage-table [data-toggle="tooltip"] {
+    border-bottom: 1px dotted;
+    cursor: help;
+  }
+  .usage-table > tbody > tr > td.usage-lease-name {
+    padding-left: 2.5em;
+  }
+  .usage-table > tbody > tr > td.usage-toggle-completed {
+    padding-left: 3.5em;
+  }
+  .usage-table > tbody > tr > td.usage-details-cell {
+    padding: 0 1em 1em 4.5em;
+  }
+  .usage-items {
+    margin-bottom: 0;
+  }
+  .usage-title {
+    display: inline-block;
+    max-width: 15em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  .usage-bar {
+    height: 6px;
+    min-width: 120px;
+    margin: 6px 0 2px;
+  }
+  .usage-key {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 3px;
+    border-radius: 2px;
+  }
+  .usage-key-used {
+    background-color: #9ad61a;
+  }
+  .usage-key-encumbered {
+    background-color: #f0ad4e;
+  }
+</style>
+
+<h2>Usage</h2>
+<p class="text-muted">
+  Your projects' allocations, and their leases that are active, pending, or
+  completed in the last week. Amounts are in SUs.
+</p>
+
+{% if projects or inactive_projects %}
+<table class="table table-condensed usage-table">
+  <thead>
+    <tr>
+      <th>
+        <span data-toggle="tooltip" title="Your projects, each with its leases underneath. Select a lease to see its hosts and what each costs.">Project / lease</span>
+      </th>
+      <th>
+        <span data-toggle="tooltip" title="For a project, the status of its allocation. A lease is pending until it starts, active while it runs, and completed once it ends.">Status</span>
+      </th>
+      <th>
+        <span data-toggle="tooltip" title="For a project, when its allocation ends, or starts if it's approved but not yet active. For a lease, how long until it starts or ends, or since it ended. Hover over a date for exact times.">Dates</span>
+      </th>
+      <th class="text-right">
+        <span data-toggle="tooltip" title="How many hours the lease reserves its resources for.">Hours</span>
+      </th>
+      <th class="text-right">
+        <span data-toggle="tooltip" title="SUs charged per hour. For a project, the total of its active leases, which is how fast it is using its allocation right now.">Rate</span>
+      </th>
+      <th class="text-right">
+        <span data-toggle="tooltip" title="For a lease, what it costs in all: its rate times its hours. For a project, the SUs allocated, with how many are left after used and encumbered SUs.">Total</span>
+      </th>
+      <th>
+        <span data-toggle="tooltip" title="Of the total, the SUs already charged (used, green) and the SUs active and pending leases will be charged for the rest of their time (encumbered, orange). Project pages show encumbered SUs as pending.">Usage</span>
+      </th>
+    </tr>
+  </thead>
+  {% for project in projects %}
+    {% include "allocations/usage_project.html" %}
+  {% endfor %}
+  {% if inactive_projects %}
+  <tbody>
+    <tr>
+      <td colspan="7">
+        <a href="#" role="button" data-usage-toggle="usage-show-inactive" data-usage-target="table" aria-expanded="false">
+          <span class="usage-when-closed">Show {{ inactive_projects|length }} inactive project{{ inactive_projects|length|pluralize }}</span>
+          <span class="usage-when-open">Hide inactive projects</span>
+        </a>
+      </td>
+    </tr>
+  </tbody>
+  {% for project in inactive_projects %}
+    {% include "allocations/usage_project.html" with inactive=True %}
+  {% endfor %}
+  {% endif %}
+</table>
+{% else %}
+<p>You aren't a member of any projects.</p>
+{% endif %}
+
+{% endblock %}
+
+{% block scripts %}
+<script type="text/javascript">
+$('.usage-table [data-toggle="tooltip"]').tooltip({ container: 'body' });
+$('.usage-table').on('click', '[data-usage-toggle]', function (event) {
+  event.preventDefault();
+  var $toggle = $(this);
+  var state = $toggle.data('usage-toggle');
+  var $target = $toggle.closest($toggle.data('usage-target')).toggleClass(state);
+  $toggle.attr('aria-expanded', $target.hasClass(state));
+});
+</script>
+{% endblock %}

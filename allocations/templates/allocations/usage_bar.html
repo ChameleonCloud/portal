@@ -1,0 +1,10 @@
+<div class="progress usage-bar">
+  <div class="progress-bar" style="width: {% widthratio used total 100 %}%"></div>
+  <div class="progress-bar progress-bar-warning" style="width: {% widthratio encumbered total 100 %}%"></div>
+</div>
+<div class="small text-muted text-nowrap">
+  {% if used %}<span class="usage-key usage-key-used"></span>{{ used|floatformat:"-1g" }} used{% endif %}
+  {% if used and encumbered %}·{% endif %}
+  {% if encumbered %}<span class="usage-key usage-key-encumbered"></span>{{ encumbered|floatformat:"-1g" }} encumbered{% endif %}
+  {% if not used and not encumbered %}None used{% endif %}
+</div>
