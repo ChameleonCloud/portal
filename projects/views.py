@@ -28,7 +28,7 @@ from django.utils.html import strip_tags
 from django.views.decorators.http import require_POST
 from keycloak.exceptions import KeycloakClientError
 
-from allocations.models import Allocation, Charge, ChargeBudget
+from allocations.models import ChargeBudget
 from balance_service.utils import su_calculators
 from chameleon.decorators import terms_required
 from chameleon.keystone_auth import admin_ks_client
@@ -1299,27 +1299,6 @@ def get_project_membership_managers(project):
     )
     users = get_project_members(project)
     return [u for u in users if user_roles.get(u.username) in ("admin", "manager")]
-
-
-@login_required
-def view_charge(request, allocation_id):
-    charges = []
-    alloc = Allocation.objects.get(pk=allocation_id)
-    for charge in Charge.objects.filter(allocation__pk=allocation_id).select_related(
-        "user"
-    ):
-        used_sus = su_calculators.get_used_sus(charge)
-        portal_user = charge.user
-        charge = model_to_dict(charge)
-        charge["user"] = f"{portal_user.first_name} {portal_user.last_name}"
-        charge["user_email"] = portal_user.email
-        charge["used_sus"] = used_sus
-        charges.append(charge)
-    return render(
-        request,
-        "projects/charge.html",
-        {"charges": charges, "balance_service_version": alloc.balance_service_version},
-    )
 
 
 @login_required

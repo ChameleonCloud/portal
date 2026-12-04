@@ -538,6 +538,7 @@ PIPELINE = {
                 "styles/corner-ribbon.css",
                 "djangoRT/css/djangoRT.css",
                 "projects/css/projects.scss",
+                "allocations/css/usage.css",
             ),
             "output_filename": "styles/main.css",
         },

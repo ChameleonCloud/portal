@@ -62,6 +62,11 @@ urlpatterns = [
     path("user/dashboard/", chameleon_views.dashboard, name="dashboard"),
     path("user/usage/", allocations_views.usage, name="usage"),
     path(
+        "user/usage/<int:project_id>/",
+        allocations_views.usage_history,
+        name="usage_history",
+    ),
+    path(
         "feed.xml",
         RedirectView.as_view(permanent=True, url=reverse_lazy("user_news:feed")),
     ),

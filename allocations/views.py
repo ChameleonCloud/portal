@@ -5,9 +5,11 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core import validators
 from django.core.exceptions import ValidationError
-from django.http import HttpResponse, JsonResponse, HttpResponseForbidden
+from django.core.paginator import Paginator
+from django.db.models import F
+from django.http import Http404, HttpResponse, JsonResponse, HttpResponseForbidden
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.timesince import timesince, timeuntil
@@ -115,16 +117,17 @@ def allocations_summary(request):
     return JsonResponse({"projects": _project_summaries(request)})
 
 
-def _lease_summaries(user):
-    """Leases in the user's projects that haven't ended or ended this week"""
-    charge_codes = KeycloakClient().get_user_projects_by_user(user)
-    charges = (
-        Charge.objects.filter(
-            allocation__project__charge_code__in=charge_codes,
-            end_time__gte=timezone.now() - timedelta(days=7),
-        )
-        .select_related("allocation__project", "user")
-        .order_by("start_time")
+def _lease_summaries(charge_codes, ended_after=None):
+    """Leases charged to the given projects, built from their charges"""
+    # A lease deleted before it starts leaves a charge that ends before it starts
+    charges = Charge.objects.filter(
+        allocation__project__charge_code__in=charge_codes,
+        end_time__gt=F("start_time"),
+    )
+    if ended_after:
+        charges = charges.filter(end_time__gte=ended_after)
+    charges = charges.select_related("allocation__project", "user").order_by(
+        "start_time"
     )
     leases = {}
     for charge in charges:
@@ -215,6 +218,7 @@ def allocations_estimate(request):
     return JsonResponse(data)
 
 
+HISTORY_PAGE_SIZE = 1000
 ALLOCATION_STATUSES = ["active", "approved", "pending", "inactive"]
 LEASE_STATUSES = ["active", "pending", "completed"]
 RESOURCE_LABELS = {
@@ -267,16 +271,24 @@ def _lease_timing(lease, now):
     return "active", timeuntil(lease["end"], now, depth=2)
 
 
-@login_required
-def usage(request):
-    now = timezone.now()
-    leases = defaultdict(list)
-    for lease in _lease_summaries(request.user):
+def _annotate_leases(leases, now):
+    """Add what the usage templates show for each lease"""
+    for lease in leases:
         lease["status"], lease["relative"] = _lease_timing(lease, now)
         lease["hours"] = (lease["end"] - lease["start"]) / timedelta(hours=1)
         lease["encumbered_sus"] = lease["total_sus"] - lease["used_sus"]
         lease["hourly_sus"] = sum(r["hourly_cost"] for r in lease["reservations"])
         lease["items"] = _lease_items(lease)
+    return leases
+
+
+@login_required
+def usage(request):
+    now = timezone.now()
+    charge_codes = KeycloakClient().get_user_projects_by_user(request.user)
+    leases = defaultdict(list)
+    recent_leases = _lease_summaries(charge_codes, now - timedelta(days=7))
+    for lease in _annotate_leases(recent_leases, now):
         leases[lease["project"]].append(lease)
 
     recent, inactive = [], []
@@ -301,9 +313,6 @@ def usage(request):
         p["completed_leases"] = sum(
             lease["status"] == "completed" for lease in p["leases"]
         )
-        p["hourly_sus"] = sum(
-            lease["hourly_sus"] for lease in p["leases"] if lease["status"] == "active"
-        )
         recently_active = any(
             alloc["status"] != "inactive"
             or (alloc["end"] and alloc["end"] > now - timedelta(days=30))
@@ -315,6 +324,24 @@ def usage(request):
         request,
         "allocations/usage.html",
         {"projects": recent, "inactive_projects": inactive},
+    )
+
+
+@login_required
+def usage_history(request, project_id):
+    project = get_object_or_404(Project, pk=project_id)
+    charge_codes = KeycloakClient().get_user_projects_by_user(request.user)
+    if project.charge_code not in charge_codes:
+        raise Http404
+    leases = sorted(
+        _lease_summaries([project.charge_code]),
+        key=lambda lease: lease["start"],
+        reverse=True,
+    )
+    page = Paginator(leases, HISTORY_PAGE_SIZE).get_page(request.GET.get("page"))
+    _annotate_leases(page.object_list, timezone.now())
+    return render(
+        request, "allocations/usage_history.html", {"project": project, "page": page}
     )
 
 
