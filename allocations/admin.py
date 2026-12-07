@@ -10,7 +10,7 @@ from django.utils.safestring import mark_safe
 from django.urls import reverse
 
 from balance_service.utils import su_calculators
-from projects.models import Project
+from projects.models import PITier, Project, Tier
 from util.keycloak_client import KeycloakClient
 
 from .models import Allocation, Charge
@@ -166,10 +166,23 @@ class AllocationAdmin(admin.ModelAdmin):
             <td><b>Country</b></td><td>{country}</td>
         </tr>
         <tr>
+            <td><b>Tier</b></td><td>{self._pi_tier(obj)}</td>
+        </tr>
+        <tr>
             <td><b>Other Projects</b></td><td>{self._pi_other_projects(obj)}</td>
         </tr>
         </table>
         """)
+
+    def _pi_tier(self, obj):
+        pi_tier = PITier.objects.filter(pi=obj.project.pi_id).first()
+        if not pi_tier:
+            url = reverse("admin:projects_pitier_add") + f"?pi={obj.project.pi_id}"
+            return format_html('None <a href="{}">(set)</a>', url)
+        url = reverse("admin:projects_pitier_change", args=[pi_tier.pk])
+        return format_html(
+            '<a href="{}">{}</a><div>{}</div>', url, pi_tier.tier, pi_tier.comment
+        )
 
     def project_info(self, obj):
         fundings = "</li><li>".join(str(f) for f in obj.project.project_funding.all())
@@ -269,6 +282,24 @@ class AllocationAdmin(admin.ModelAdmin):
             if (active_alloc and active_alloc.expiration_date)
             else ""
         )
+        tier_options = format_html_join(
+            "",
+            '<option value="{}" data-sus="{}" data-pending="{}" data-active="{}"{}>'
+            "{}</option>",
+            (
+                (
+                    t.pk,
+                    t.su_allocated,
+                    t.max_pending_sus,
+                    t.max_active_sus,
+                    " selected" if t.pk == obj.tier_id else "",
+                    t.name,
+                )
+                for t in Tier.objects.order_by("name")
+            ),
+        )
+        default_pending = Allocation._meta.get_field("max_pending_sus").default
+        default_active = Allocation._meta.get_field("max_active_sus").default
         approve_modal = f"""<div id="alloc-modal-approve" class="admin-modal">
             <div class="modal-content">
                 <h4>Allocation Approval</h4>
@@ -280,7 +311,10 @@ class AllocationAdmin(admin.ModelAdmin):
                     
                     <tr><td>Date Requested</td><td>{obj.date_requested.date()}</td></tr>
                     <tr><td>Compute Requested</td><td>{obj.su_requested}</td></tr>
+                    <tr><td>Tier</td><td><select id="alloc-tier"><option value="" data-pending="{default_pending}" data-active="{default_active}">None (defaults)</option>{tier_options}</select></td></tr>
                     <tr><td>Compute Allocated</td><td><input type="number" value="{obj.su_requested}" id="alloc-compute-allocated"></input></td></tr>
+                    <tr><td>Max SUs in leases not yet started</td><td><input type="number" min="0" value="{obj.max_pending_sus}" id="alloc-max-pending-sus"></input></td></tr>
+                    <tr><td>Max SUs in leases running at once</td><td><input type="number" min="0" value="{obj.max_active_sus}" id="alloc-max-active-sus"></input></td></tr>
                     <tr><td>Start Date</td><td><input id="alloc-start-date" type="date"></input></td></tr>
                     <tr><td>End Date</td><td><input id="alloc-end-date" type="date"></input></td></tr>
                     <tr>
@@ -483,6 +517,9 @@ class AllocationAdmin(admin.ModelAdmin):
                     "start_date",
                     "expiration_date",
                     "su_allocated",
+                    "tier",
+                    "max_pending_sus",
+                    "max_active_sus",
                     "ticket_id",
                     "justification",
                 ),

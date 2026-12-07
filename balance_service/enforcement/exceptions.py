@@ -47,3 +47,17 @@ class MaxLeaseUpdateWindowException(EnforcementException):
         "Lease can only be extended within %(extension_window)s "
         "seconds of the leases current end time."
     )
+
+
+class MaxPendingSUsError(EnforcementException):
+    msg_fmt = (
+        "Project %(project)s would have %(sus).2f SUs in leases that have not "
+        "started, more than the limit of %(limit)s"
+    )
+
+
+class MaxActiveSUsError(EnforcementException):
+    msg_fmt = (
+        "Project %(project)s would have %(sus).2f SUs in leases running at "
+        "%(time)s, more than the limit of %(limit)s"
+    )

@@ -1,18 +1,20 @@
+import json
 import logging
 import time
 
 from datetime import timedelta
 from unittest import mock
 
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.contrib.auth import get_user_model
 
 from balance_service.models import ConfigVariable
-from projects.models import Project
+from projects.models import PITier, Project, Tier
 from util.keycloak_client import KeycloakClient
+from util.project_allocation_mapper import ProjectAllocationMapper
 
 from allocations import tasks
 from allocations.models import Allocation, Charge
@@ -482,6 +484,117 @@ class WarningTests(TestCase):
         self.assertIn("low allocation warning", logs.records[-1].getMessage())
         self.test_allocation.refresh_from_db()
         self.assertIsNone(self.test_allocation.low_allocation_warning_issued)
+
+
+class TierTests(TestCase):
+    def setUp(self):
+        self.pi = get_user_model().objects.create_user(username="pi")
+        self.project = Project.objects.create(
+            pi=self.pi,
+            title="Tier Project",
+            nickname="tier_project",
+            description="Project for tier tests.",
+            charge_code="CHI-123456",
+        )
+        self.gold = Tier.objects.create(
+            name="Gold", su_allocated=30000, max_pending_sus=6000, max_active_sus=12000
+        )
+        self.bronze = Tier.objects.create(
+            name="Bronze", su_allocated=10000, max_pending_sus=1000, max_active_sus=2000
+        )
+        for patcher in [
+            mock.patch.object(
+                ProjectAllocationMapper, "_send_allocation_request_notification"
+            ),
+            mock.patch.object(
+                ProjectAllocationMapper, "_send_allocation_decision_notification"
+            ),
+            mock.patch("util.project_allocation_mapper.rtUtil.DjangoRt"),
+        ]:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _request_allocation(self):
+        request = RequestFactory().get("/")
+        request.user = self.pi
+        ProjectAllocationMapper(request).save_allocation(
+            {
+                "computeRequested": 20000,
+                "justification": "More experiments.",
+                "requestorId": self.pi.id,
+            },
+            "CHI-123456",
+            "testserver",
+        )
+        return self.project.allocations.latest("id")
+
+    def _caps(self, allocation):
+        return (
+            allocation.tier,
+            allocation.su_requested,
+            allocation.max_pending_sus,
+            allocation.max_active_sus,
+        )
+
+    def test_request_copies_pi_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold, comment="Many papers")
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (self.gold, 30000, 6000, 12000))
+
+    def test_project_tier_overrides_pi_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        self.project.tier = self.bronze
+        self.project.save()
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (self.bronze, 10000, 1000, 2000))
+
+    def test_request_without_tier_gets_defaults(self):
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (None, 20000, 3000, 6000))
+
+    def _approve(self, allocation, tier):
+        staff = get_user_model().objects.create_superuser(
+            username=f"staff{tier.id}", password="pw"
+        )
+        self.client.force_login(staff)
+        # The OIDC middleware sends sessions without an unexpired token to log in
+        session = self.client.session
+        session["oidc_token_expiration"] = time.time() + 3600
+        session.save()
+        payload = {
+            "id": allocation.id,
+            "status": "approved",
+            "project": "CHI-123456",
+            "requestorId": self.pi.id,
+            "dateReviewed": "2026-12-07",
+            "start": "2026-12-07",
+            "end": "2027-06-07",
+            "decisionSummary": "Approved.",
+            "computeAllocated": 15000,
+            "tierId": tier.id,
+            "maxPendingSus": 1500,
+            "maxActiveSus": 2500,
+        }
+        response = self.client.post(
+            reverse("allocations_admin:approval"),
+            json.dumps(payload),
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(response.json()["status"], "success")
+        allocation.refresh_from_db()
+        self.project.refresh_from_db()
+
+    def test_approval_sets_project_tier_only_where_it_differs_from_pi(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        allocation = self._request_allocation()
+        self._approve(allocation, self.bronze)
+        self.assertEqual(
+            (allocation.tier, allocation.max_pending_sus, allocation.max_active_sus),
+            (self.bronze, 1500, 2500),
+        )
+        self.assertEqual(self.project.tier, self.bronze)
+        self._approve(allocation, self.gold)
+        self.assertIsNone(self.project.tier)
 
 
 ORIGIN = "https://discover.chameleoncloud.org"

@@ -228,6 +228,7 @@ class UsageEnforcer(object):
         self._check_lease_duration(
             lease, lease_eval, lease["start_date"], lease["end_date"]
         )
+        self._check_su_limits(lease, lease_eval, alloc)
 
         # create new charges
         for reservation in lease["reservations"]:
@@ -311,6 +312,12 @@ class UsageEnforcer(object):
         )
         self._check_alloc_expiration_date(new_lease, alloc, approved_alloc)
         self._check_region_end_date(new_lease, new_lease_eval)
+        self._check_su_limits(
+            new_lease,
+            new_lease_eval,
+            alloc,
+            {r["id"] for r in old_lease["reservations"]},
+        )
         for reservation in new_lease["reservations"]:
             breakdown = self.get_reservation_breakdown(reservation, new_lease_eval)
             new_hourly_cost = breakdown_sus(breakdown)
@@ -513,6 +520,50 @@ class UsageEnforcer(object):
                             "permitted to reserve GPU nodes"
                         )
                     )
+
+    def _check_su_limits(self, lease, lease_eval, alloc, exclude_reservation_ids=()):
+        now = timezone.now()
+        start = max(now, self._date_from_string(lease["start_date"]))
+        end = self._date_from_string(lease["end_date"])
+        charges = Charge.objects.filter(
+            allocation__project=lease_eval.project, end_time__gt=now
+        ).exclude(resource_id__in=exclude_reservation_ids)
+        # Leases count the SUs they have left to charge, so a running lease
+        # counts from now
+        leases = [(start, end, lease_eval.total_su_factor)] + [
+            (max(c.start_time, now), c.end_time, c.hourly_cost) for c in charges
+        ]
+        leases = [(s, e, cost * dt_hours(e - s)) for s, e, cost in leases]
+        project = lease_eval.project.charge_code
+
+        active_by = now + datetime.timedelta(
+            seconds=settings.ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS
+        )
+        if start > active_by:
+            pending = sum(sus for s, _, sus in leases if s > active_by)
+            if pending > alloc.max_pending_sus:
+                raise exceptions.MaxPendingSUsError(
+                    project=project, sus=pending, limit=alloc.max_pending_sus
+                )
+
+        # Sweep the lease's window, summing the SUs of leases running at each
+        # change. Ends sort before starts at the same time.
+        events = []
+        for s, e, sus in leases:
+            if s < end and e > start:
+                events += [(max(s, start), sus), (e, -sus)]
+        held = peak = 0
+        for time, change in sorted(events):
+            held += change
+            if held > peak:
+                peak, peak_time = held, time
+        if peak > alloc.max_active_sus:
+            raise exceptions.MaxActiveSUsError(
+                project=project,
+                sus=peak,
+                time=f"{peak_time:%Y-%m-%d %H:%M} UTC",
+                limit=alloc.max_active_sus,
+            )
 
     def _check_alloc_expiration_date(self, lease, alloc, approved_alloc):
         lease_end = self._convert_to_localtime(

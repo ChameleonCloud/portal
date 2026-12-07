@@ -3,7 +3,7 @@ import logging
 from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator
-from projects.models import Project
+from projects.models import Project, Tier
 from util.consts import allocation
 
 logger = logging.getLogger("allocations")
@@ -51,6 +51,13 @@ class Allocation(models.Model):
     balance_service_version = models.IntegerField(default=2, null=False)
     low_allocation_warning_issued = models.DateTimeField(null=True)
     ticket_id = models.CharField(max_length=100, null=True, blank=True)
+    tier = models.ForeignKey(Tier, null=True, blank=True, on_delete=models.SET_NULL)
+    max_pending_sus = models.PositiveIntegerField(
+        "Max SUs in leases not yet started", default=3000
+    )
+    max_active_sus = models.PositiveIntegerField(
+        "Max SUs in leases running at once", default=6000
+    )
 
     # Not stored, used by ProjectAllocationMapper
     su_pending = 0

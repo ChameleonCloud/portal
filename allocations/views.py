@@ -24,7 +24,7 @@ from balance_service.enforcement.usage_enforcement import (
 from balance_service.models import ConfigVariable
 from balance_service.utils import su_calculators
 from chameleon.decorators import allow_cross_origin
-from projects.models import Project
+from projects.models import Project, Tier
 from util.keycloak_client import KeycloakClient
 from util.project_allocation_mapper import ProjectAllocationMapper
 
@@ -439,6 +439,13 @@ def approval(request):
                 data["computeAllocated"] = int(data["computeAllocated"])
             except ValueError:
                 errors["computeAllocated"] = "Compute Allocated must be a number."
+
+        if "tierId" in data:
+            if data["tierId"] and not Tier.objects.filter(pk=data["tierId"]).exists():
+                errors["tierId"] = "Tier does not exist."
+            for key in ["maxPendingSus", "maxActiveSus"]:
+                if not isinstance(data[key], int) or data[key] < 0:
+                    errors[key] = "SU caps must be numbers of at least 0."
 
         if not data["project"]:
             errors["project"] = "Project charge code is required."

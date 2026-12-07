@@ -33,6 +33,7 @@ from projects.models import (
     VenueEdition,
     Funding,
     Invitation,
+    PITier,
     Project,
     ProjectAdminTag,
     Publication,
@@ -40,6 +41,7 @@ from projects.models import (
     PublicationQuery,
     PublicationSource,
     RawPublication,
+    Tier,
 )
 from projects.user_publication.utils import get_projects_for_author_names
 from projects.views import resend_invitation
@@ -162,6 +164,9 @@ class AllocationInline(admin.TabularInline):
         "expiration_date",
         "su_used",
         "su_allocated",
+        "tier",
+        "max_pending_sus",
+        "max_active_sus",
     ]
     readonly_fields = [
         "admin_link",
@@ -171,6 +176,9 @@ class AllocationInline(admin.TabularInline):
         "expiration_date",
         "su_used",
         "su_allocated",
+        "tier",
+        "max_pending_sus",
+        "max_active_sus",
     ]
 
     @admin.display(description="Allocation")
@@ -246,6 +254,7 @@ class ProjectAdmin(admin.ModelAdmin):
         "description",
         "pi",
         "join_url",
+        "tier",
         "block_gpu",
     ]
 
@@ -1008,8 +1017,21 @@ class VenueEditionAdmin(admin.ModelAdmin):
     inlines = [VenueEditionPublicationInline]
 
 
+class TierAdmin(admin.ModelAdmin):
+    list_display = ["name", "su_allocated", "max_pending_sus", "max_active_sus"]
+
+
+class PITierAdmin(admin.ModelAdmin):
+    list_display = ["pi", "tier", "updated_at"]
+    list_filter = ["tier"]
+    search_fields = ["pi__username", "pi__email"]
+    raw_id_fields = ["pi"]
+
+
 admin.site.register(Publication, PublicationAdmin)
 admin.site.register(Project, ProjectAdmin)
+admin.site.register(Tier, TierAdmin)
+admin.site.register(PITier, PITierAdmin)
 admin.site.register(AdminTag)
 admin.site.register(Invitation, InvitationAdmin)
 admin.site.register(ChameleonPublication, ChameleonPublicationAdmin)

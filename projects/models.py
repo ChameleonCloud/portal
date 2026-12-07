@@ -39,6 +39,36 @@ class AdminTag(models.Model):
         return self.name
 
 
+class Tier(models.Model):
+    """Values a new allocation starts from, which reviewers can change"""
+
+    name = models.CharField(max_length=255, unique=True)
+    su_allocated = models.PositiveIntegerField("SUs per allocation")
+    max_pending_sus = models.PositiveIntegerField("Max SUs in leases not yet started")
+    max_active_sus = models.PositiveIntegerField("Max SUs in leases running at once")
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PITier(models.Model):
+    pi = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        primary_key=True,
+        related_name="pi_tier",
+        on_delete=models.CASCADE,
+    )
+    tier = models.ForeignKey(Tier, on_delete=models.PROTECT)
+    comment = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "PI tier"
+
+    def __str__(self) -> str:
+        return f"{self.pi}: {self.tier}"
+
+
 class Project(models.Model):
     tag = models.ForeignKey(
         Tag, related_name="projects", null=True, on_delete=models.CASCADE
@@ -57,9 +87,23 @@ class Project(models.Model):
     default_su_budget = models.IntegerField(
         default=0, validators=[MinValueValidator(0)]
     )
+    tier = models.ForeignKey(
+        Tier,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        help_text="Blank follows the PI's tier",
+    )
 
     def __str__(self) -> str:
         return self.charge_code
+
+    @property
+    def effective_tier(self):
+        if self.tier:
+            return self.tier
+        pi_tier = PITier.objects.filter(pi=self.pi_id).first()
+        return pi_tier.tier if pi_tier else None
 
     def as_dict(self, **kwargs):
         return Project.to_dict(self, **kwargs)

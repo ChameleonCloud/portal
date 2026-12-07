@@ -1,4 +1,5 @@
 import json
+import uuid
 import requests
 from django.contrib import admin
 from django.core.cache import cache
@@ -1491,6 +1492,7 @@ KVM_HOST = _blazar_host(
     ALLOWED_OPENSTACK_SERVICE_USERS=["blazar"],
     ENFORCEMENT_MAX_LEASE_LENGTH_SECONDS=7 * 24 * 3600,
     ENFORCEMENT_LEASE_UPDATE_WINDOW_SECONDS=2 * 24 * 3600,
+    ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS=30 * 60,
 )
 class BalanceServiceAPITest(TestCase):
     def setUp(self):
@@ -1610,10 +1612,11 @@ class BalanceServiceAPITest(TestCase):
             "reservations": reservations,
         }
 
-    def _host_lease(self, *hosts, **lease):
+    def _host_lease(self, *hosts, reservation_id=RESERVATION_ID, **lease):
         reservation = self._reservation(
             "physical:host",
             hosts,
+            id=reservation_id,
             min=len(hosts),
             max=len(hosts),
             hypervisor_properties="",
@@ -1659,6 +1662,15 @@ class BalanceServiceAPITest(TestCase):
     def _assert_denied(self, response, message):
         self.assertEqual(response.status_code, 403)
         self.assertRegex(response.json()["message"], message)
+
+    def _cap_sus(self):
+        self.allocation.max_pending_sus = 100
+        self.allocation.max_active_sus = 200
+        self.allocation.save()
+
+    def _book(self, *hosts, **lease):
+        lease = self._host_lease(*hosts, reservation_id=str(uuid.uuid4()), **lease)
+        return self._post("check_create", lease=lease)
 
     def test_rejects_missing_token(self):
         lease = self._host_lease(CPU_HOST)
@@ -1890,3 +1902,106 @@ class BalanceServiceAPITest(TestCase):
         )
         self.assertEqual(response.status_code, 204)
         self.assertEqual(Charge.objects.get().end_time, self.now)
+
+    def test_check_create_limits_pending_sus(self):
+        self._cap_sus()
+        tomorrow = self.utcnow + timedelta(days=1)
+        self.assertEqual(self._book(GPU_HOST, start=tomorrow).status_code, 204)
+        response = self._book(CPU_HOST, start=tomorrow, days=2)
+        self.assertEqual(response.status_code, 204)
+        response = self._book(CPU_HOST, start=tomorrow + timedelta(days=2))
+        self._assert_denied(
+            response,
+            "Project CHI-123456 would have 120.00 SUs in leases that have not "
+            "started, more than the limit of 100",
+        )
+        self.assertEqual(self._book(CPU_HOST).status_code, 204)
+
+    def test_lease_starting_soon_counts_as_active(self):
+        self._cap_sus()
+        soon = self.utcnow + timedelta(minutes=20)
+        response = self._book(CPU_HOST, GPU_HOST, start=soon, days=2)
+        self.assertEqual(response.status_code, 204)
+        later = self.utcnow + timedelta(minutes=40)
+        response = self._book(CPU_HOST, GPU_HOST, start=later, days=2)
+        self._assert_denied(
+            response, "would have 144.00 SUs in leases that have not started"
+        )
+
+    def test_check_create_limits_active_sus(self):
+        self._cap_sus()
+        response = self._book(
+            CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(days=1), days=3
+        )
+        self.assertEqual(response.status_code, 204)
+        tomorrow = self.utcnow + timedelta(days=1)
+        self.assertEqual(self._book(GPU_HOST, start=tomorrow).status_code, 204)
+        response = self._book(CPU_HOST, start=tomorrow)
+        self._assert_denied(
+            response,
+            "Project CHI-123456 would have 216.00 SUs in leases running at "
+            f"{tomorrow:%Y-%m-%d %H:%M} UTC, more than the limit of 200",
+        )
+        response = self._book(CPU_HOST, start=tomorrow + timedelta(days=1))
+        self.assertEqual(response.status_code, 204)
+
+    def test_check_update_does_not_count_lease_twice(self):
+        self._cap_sus()
+        lease = self._host_lease(
+            CPU_HOST, start=self.utcnow + timedelta(days=1), days=3
+        )
+        self.assertEqual(self._post("check_create", lease=lease).status_code, 204)
+        response = self._post(
+            "check_update",
+            current_lease={**lease, "id": LEASE_ID, "status": "PENDING"},
+            lease={**lease, "end_date": lease["end_date"] + timedelta(days=1)},
+        )
+        self.assertEqual(response.status_code, 204)
+
+    def test_check_update_denies_extension_into_pending_leases(self):
+        self._cap_sus()
+        tomorrow = self.utcnow + timedelta(days=1)
+        response = self._book(CPU_HOST, GPU_HOST, start=tomorrow)
+        self.assertEqual(response.status_code, 204)
+        lease = self._host_lease(
+            CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(hours=1)
+        )
+        response = self._create_and_extend(lease, days=1)
+        self._assert_denied(response, "would have 213.00 SUs .* limit of 200")
+
+    def test_on_end_frees_pending_sus(self):
+        self._cap_sus()
+        tomorrow = self.utcnow + timedelta(days=1)
+        lease = self._host_lease(CPU_HOST, start=tomorrow, days=3)
+        self.assertEqual(self._post("check_create", lease=lease).status_code, 204)
+        self._assert_denied(self._book(GPU_HOST, start=tomorrow), "limit of 100")
+        response = self._post(
+            "on_end", lease={**lease, "id": LEASE_ID, "status": "DELETED"}
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self._book(GPU_HOST, start=tomorrow).status_code, 204)
+
+    def test_su_limits_count_leases_of_all_users(self):
+        self._cap_sus()
+        tomorrow = self.now + timedelta(days=1)
+        Charge.objects.create(
+            allocation=self.allocation,
+            user=get_user_model().objects.create_user(username="bob"),
+            region_name="CHI@UC",
+            resource_id=str(uuid.uuid4()),
+            resource_type="physical:host",
+            start_time=tomorrow,
+            end_time=tomorrow + timedelta(days=1),
+            hourly_cost=4,
+        )
+        response = self._book(CPU_HOST, start=self.utcnow + timedelta(days=1))
+        self._assert_denied(response, "would have 120.00 SUs .* limit of 100")
+
+    def test_su_limits_default_for_new_allocations(self):
+        self.allocation.su_allocated = 10000
+        self.allocation.save()
+        tomorrow = self.utcnow + timedelta(days=1)
+        response = self._book(*[GPU_HOST] * 8, start=tomorrow, days=7)
+        self.assertEqual(response.status_code, 204)
+        response = self._book(GPU_HOST, start=tomorrow + timedelta(days=7), days=7)
+        self._assert_denied(response, "would have 3024.00 SUs .* limit of 3000")
