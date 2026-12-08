@@ -12,7 +12,7 @@ from django.utils.dateparse import parse_datetime
 from django.contrib.auth import get_user_model
 
 from balance_service.models import ConfigVariable
-from projects.models import PITier, Project, Tier
+from projects.models import PITier, Project, ResourceGroup, Tier
 from util.keycloak_client import KeycloakClient
 from util.project_allocation_mapper import ProjectAllocationMapper
 
@@ -502,6 +502,11 @@ class TierTests(TestCase):
         self.bronze = Tier.objects.create(
             name="Bronze", su_allocated=10000, max_pending_sus=1000, max_active_sus=2000
         )
+        self.h100 = ResourceGroup.objects.create(name="H100", node_types=["gpu_h100"])
+        self.a100 = ResourceGroup.objects.create(
+            name="A100", node_types=["gpu_a100_pcie"]
+        )
+        self.gold.resource_groups.add(self.h100)
         for patcher in [
             mock.patch.object(
                 ProjectAllocationMapper, "_send_allocation_request_notification"
@@ -536,10 +541,14 @@ class TierTests(TestCase):
             allocation.max_active_sus,
         )
 
+    def _groups(self, allocation):
+        return set(allocation.resource_groups.all())
+
     def test_request_copies_pi_tier(self):
         PITier.objects.create(pi=self.pi, tier=self.gold, comment="Many papers")
         allocation = self._request_allocation()
         self.assertEqual(self._caps(allocation), (self.gold, 30000, 6000, 12000))
+        self.assertEqual(self._groups(allocation), {self.h100})
 
     def test_project_tier_overrides_pi_tier(self):
         PITier.objects.create(pi=self.pi, tier=self.gold)
@@ -551,6 +560,7 @@ class TierTests(TestCase):
     def test_request_without_tier_gets_defaults(self):
         allocation = self._request_allocation()
         self.assertEqual(self._caps(allocation), (None, 20000, 3000, 6000))
+        self.assertEqual(self._groups(allocation), set())
 
     def _approve(self, allocation, tier):
         staff = get_user_model().objects.create_superuser(
@@ -574,6 +584,7 @@ class TierTests(TestCase):
             "tierId": tier.id,
             "maxPendingSus": 1500,
             "maxActiveSus": 2500,
+            "resourceGroupIds": [self.a100.id],
         }
         response = self.client.post(
             reverse("allocations_admin:approval"),
@@ -592,6 +603,7 @@ class TierTests(TestCase):
             (allocation.tier, allocation.max_pending_sus, allocation.max_active_sus),
             (self.bronze, 1500, 2500),
         )
+        self.assertEqual(self._groups(allocation), {self.a100})
         self.assertEqual(self.project.tier, self.bronze)
         self._approve(allocation, self.gold)
         self.assertIsNone(self.project.tier)

@@ -19,7 +19,7 @@ from balance_service.enforcement.usage_enforcement import (
 )
 from balance_service.models import ConfigVariable
 from projects.admin import ProjectAdmin
-from projects.models import Project
+from projects.models import Project, ResourceGroup
 from django.contrib.auth import get_user_model
 from unittest.mock import patch, MagicMock
 from datetime import timedelta
@@ -1854,6 +1854,40 @@ class BalanceServiceAPITest(TestCase):
         )
         self._assert_denied(response, "CHI-123456 is not permitted to reserve GPU")
         self.assertEqual(Charge.objects.count(), 1)
+
+    def test_check_create_limits_resource_groups(self):
+        rtx = ResourceGroup.objects.create(
+            name="NVIDIA RTX 6000", node_types=["gpu_rtx_6000"]
+        )
+        self._assert_denied(
+            self._book(GPU_HOST),
+            "CHI-123456's allocation does not include NVIDIA RTX 6000 nodes",
+        )
+        self.assertEqual(self._book(CPU_HOST).status_code, 204)
+        self.allocation.resource_groups.add(rtx)
+        self.assertEqual(self._book(GPU_HOST).status_code, 204)
+
+    def test_unlimited_allocation_uses_any_resource_group(self):
+        ResourceGroup.objects.create(
+            name="NVIDIA RTX 6000", node_types=["gpu_rtx_6000"]
+        )
+        self.allocation.limit_resources = False
+        self.allocation.save()
+        self.assertEqual(self._book(GPU_HOST).status_code, 204)
+
+    def test_check_update_denies_adding_resource_group_node(self):
+        ResourceGroup.objects.create(
+            name="NVIDIA RTX 6000", node_types=["gpu_rtx_6000"]
+        )
+        start = self.utcnow + timedelta(days=1)
+        lease = self._host_lease(CPU_HOST, start=start)
+        self.assertEqual(self._post("check_create", lease=lease).status_code, 204)
+        response = self._post(
+            "check_update",
+            current_lease={**lease, "id": LEASE_ID, "status": "PENDING"},
+            lease=self._host_lease(CPU_HOST, GPU_HOST, start=start),
+        )
+        self._assert_denied(response, "does not include NVIDIA RTX 6000 nodes")
 
     def test_check_update_extends_charge(self):
         lease = self._host_lease(CPU_HOST, start=self.utcnow - timedelta(hours=1))

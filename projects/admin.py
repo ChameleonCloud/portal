@@ -35,6 +35,7 @@ from projects.models import (
     Invitation,
     PITier,
     Project,
+    ResourceGroup,
     ProjectAdminTag,
     Publication,
     PublicationCitation,
@@ -1019,6 +1020,11 @@ class VenueEditionAdmin(admin.ModelAdmin):
 
 class TierAdmin(admin.ModelAdmin):
     list_display = ["name", "su_allocated", "max_pending_sus", "max_active_sus"]
+    filter_horizontal = ["resource_groups"]
+
+
+class ResourceGroupAdmin(admin.ModelAdmin):
+    list_display = ["name", "node_types"]
 
 
 class PITierAdmin(admin.ModelAdmin):
@@ -1032,6 +1038,7 @@ admin.site.register(Publication, PublicationAdmin)
 admin.site.register(Project, ProjectAdmin)
 admin.site.register(Tier, TierAdmin)
 admin.site.register(PITier, PITierAdmin)
+admin.site.register(ResourceGroup, ResourceGroupAdmin)
 admin.site.register(AdminTag)
 admin.site.register(Invitation, InvitationAdmin)
 admin.site.register(ChameleonPublication, ChameleonPublicationAdmin)

@@ -182,6 +182,10 @@ class ProjectAllocationMapper:
     def save_allocation(self, alloc, project_charge_code, host):
         reformated_alloc = self.json_to_portal_alloc(alloc, project_charge_code)
         reformated_alloc.save()
+        if reformated_alloc.tier:
+            reformated_alloc.resource_groups.set(
+                reformated_alloc.tier.resource_groups.all()
+            )
         self._send_allocation_request_notification(
             project_charge_code, reformated_alloc
         )
@@ -377,6 +381,8 @@ class ProjectAllocationMapper:
             )
             project.save()
         alloc.save()
+        if data.get("resourceGroupIds") is not None:
+            alloc.resource_groups.set(data["resourceGroupIds"])
         logger.info("Allocation model updated: data=%s", alloc.__dict__)
         # send email to PI
         email_args = {

@@ -39,6 +39,18 @@ class AdminTag(models.Model):
         return self.name
 
 
+class ResourceGroup(models.Model):
+    """Node types an allocation must include for its leases to use them"""
+
+    name = models.CharField(max_length=255, unique=True)
+    node_types = models.JSONField(
+        default=list, help_text='e.g. ["gpu_a100_pcie", "gpu_a100_nvlink"]'
+    )
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Tier(models.Model):
     """Values a new allocation starts from, which reviewers can change"""
 
@@ -46,6 +58,7 @@ class Tier(models.Model):
     su_allocated = models.PositiveIntegerField("SUs per allocation")
     max_pending_sus = models.PositiveIntegerField("Max SUs in leases not yet started")
     max_active_sus = models.PositiveIntegerField("Max SUs in leases running at once")
+    resource_groups = models.ManyToManyField(ResourceGroup, blank=True)
 
     def __str__(self) -> str:
         return self.name

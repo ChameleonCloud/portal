@@ -10,7 +10,7 @@ from django.utils.safestring import mark_safe
 from django.urls import reverse
 
 from balance_service.utils import su_calculators
-from projects.models import PITier, Project, Tier
+from projects.models import PITier, Project, ResourceGroup, Tier
 from util.keycloak_client import KeycloakClient
 
 from .models import Allocation, Charge
@@ -284,22 +284,40 @@ class AllocationAdmin(admin.ModelAdmin):
         )
         tier_options = format_html_join(
             "",
-            '<option value="{}" data-sus="{}" data-pending="{}" data-active="{}"{}>'
-            "{}</option>",
+            '<option value="{}" data-sus="{}" data-pending="{}" data-active="{}" '
+            'data-groups="{}"{}>{}</option>',
             (
                 (
                     t.pk,
                     t.su_allocated,
                     t.max_pending_sus,
                     t.max_active_sus,
+                    ",".join(str(g.pk) for g in t.resource_groups.all()),
                     " selected" if t.pk == obj.tier_id else "",
                     t.name,
                 )
-                for t in Tier.objects.order_by("name")
+                for t in Tier.objects.prefetch_related("resource_groups").order_by(
+                    "name"
+                )
             ),
         )
         default_pending = Allocation._meta.get_field("max_pending_sus").default
         default_active = Allocation._meta.get_field("max_active_sus").default
+        if obj.limit_resources:
+            granted = set(obj.resource_groups.values_list("pk", flat=True))
+            group_inputs = format_html(
+                '<div id="alloc-resource-groups">{}</div>',
+                format_html_join(
+                    "",
+                    '<label><input type="checkbox" value="{}"{}> {}</label><br>',
+                    (
+                        (g.pk, " checked" if g.pk in granted else "", g.name)
+                        for g in ResourceGroup.objects.order_by("name")
+                    ),
+                ),
+            )
+        else:
+            group_inputs = "All, as it was requested before resource groups"
         approve_modal = f"""<div id="alloc-modal-approve" class="admin-modal">
             <div class="modal-content">
                 <h4>Allocation Approval</h4>
@@ -315,6 +333,7 @@ class AllocationAdmin(admin.ModelAdmin):
                     <tr><td>Compute Allocated</td><td><input type="number" value="{obj.su_requested}" id="alloc-compute-allocated"></input></td></tr>
                     <tr><td>Max SUs in leases not yet started</td><td><input type="number" min="0" value="{obj.max_pending_sus}" id="alloc-max-pending-sus"></input></td></tr>
                     <tr><td>Max SUs in leases running at once</td><td><input type="number" min="0" value="{obj.max_active_sus}" id="alloc-max-active-sus"></input></td></tr>
+                    <tr><td>Resource groups</td><td>{group_inputs}</td></tr>
                     <tr><td>Start Date</td><td><input id="alloc-start-date" type="date"></input></td></tr>
                     <tr><td>End Date</td><td><input id="alloc-end-date" type="date"></input></td></tr>
                     <tr>
@@ -520,6 +539,8 @@ class AllocationAdmin(admin.ModelAdmin):
                     "tier",
                     "max_pending_sus",
                     "max_active_sus",
+                    "limit_resources",
+                    "resource_groups",
                     "ticket_id",
                     "justification",
                 ),

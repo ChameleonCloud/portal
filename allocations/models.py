@@ -3,7 +3,7 @@ import logging
 from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator
-from projects.models import Project, Tier
+from projects.models import Project, ResourceGroup, Tier
 from util.consts import allocation
 
 logger = logging.getLogger("allocations")
@@ -58,6 +58,13 @@ class Allocation(models.Model):
     max_active_sus = models.PositiveIntegerField(
         "Max SUs in leases running at once", default=6000
     )
+    limit_resources = models.BooleanField(
+        "Limit leases to resource groups",
+        default=True,
+        help_text="Off lets leases use any node, as for allocations from before "
+        "resource groups.",
+    )
+    resource_groups = models.ManyToManyField(ResourceGroup, blank=True)
 
     # Not stored, used by ProjectAllocationMapper
     su_pending = 0

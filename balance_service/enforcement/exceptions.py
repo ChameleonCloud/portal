@@ -61,3 +61,7 @@ class MaxActiveSUsError(EnforcementException):
         "Project %(project)s would have %(sus).2f SUs in leases running at "
         "%(time)s, more than the limit of %(limit)s"
     )
+
+
+class ResourceGroupNotAllocatedError(EnforcementException):
+    msg_fmt = "Project %(project)s's allocation does not include %(group)s nodes."

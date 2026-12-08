@@ -28,7 +28,7 @@ from allocations.models import Charge, ChargeBudget
 from balance_service.enforcement import exceptions
 from balance_service.models import ConfigVariable
 from balance_service.utils import su_calculators
-from projects.models import Project
+from projects.models import Project, ResourceGroup
 from projects.util import get_user_by_reference
 from util.keycloak_client import KeycloakClient
 
@@ -228,6 +228,7 @@ class UsageEnforcer(object):
         self._check_lease_duration(
             lease, lease_eval, lease["start_date"], lease["end_date"]
         )
+        self._check_resource_groups(lease, lease_eval, alloc)
         self._check_su_limits(lease, lease_eval, alloc)
 
         # create new charges
@@ -312,6 +313,7 @@ class UsageEnforcer(object):
         )
         self._check_alloc_expiration_date(new_lease, alloc, approved_alloc)
         self._check_region_end_date(new_lease, new_lease_eval)
+        self._check_resource_groups(new_lease, new_lease_eval, alloc)
         self._check_su_limits(
             new_lease,
             new_lease_eval,
@@ -519,6 +521,20 @@ class UsageEnforcer(object):
                             f"Project {lease_eval.project.charge_code} is not "
                             "permitted to reserve GPU nodes"
                         )
+                    )
+
+    def _check_resource_groups(self, lease, lease_eval, alloc):
+        if not alloc.limit_resources:
+            return
+        allowed = {t for g in alloc.resource_groups.all() for t in g.node_types}
+        groups = {t: g for g in ResourceGroup.objects.all() for t in g.node_types}
+        for reservation in lease["reservations"]:
+            for resource in reservation["allocations"]:
+                node_type = resource.get("node_type")
+                if node_type in groups and node_type not in allowed:
+                    raise exceptions.ResourceGroupNotAllocatedError(
+                        project=lease_eval.project.charge_code,
+                        group=groups[node_type].name,
                     )
 
     def _check_su_limits(self, lease, lease_eval, alloc, exclude_reservation_ids=()):
