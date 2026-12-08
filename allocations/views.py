@@ -16,10 +16,12 @@ from django.utils.timesince import timesince, timeuntil
 from django.views.decorators.http import require_GET
 from allocations.models import Charge
 from balance_service.enforcement.usage_enforcement import (
+    DEFAULT_SU_FACTOR,
     LeaseEval,
     UsageEnforcer,
     breakdown_sus,
 )
+from balance_service.models import ConfigVariable
 from balance_service.utils import su_calculators
 from chameleon.decorators import allow_cross_origin
 from projects.models import Project
@@ -168,11 +170,8 @@ def allocations_estimate(request):
     try:
         region = request.GET["region"]
         hours = float(request.GET["hours"])
-        reservations = [
-            {
-                "resource_type": "physical:host",
-                "allocations": [{"node_type": node_type}] * int(count),
-            }
+        hosts = [
+            (node_type, int(count))
             for node_type, _, count in (
                 host.rpartition(":") for host in request.GET.getlist("host")
             )
@@ -183,6 +182,21 @@ def allocations_estimate(request):
             {"error": "Expected region, hours and host=<node_type>:<count>"},
             status=400,
         )
+    # Each host and network is priced separately, so this bounds the work
+    counts = [count for _, count in hosts] + [networks]
+    max_resources = settings.ALLOCATIONS_ESTIMATE_MAX_RESOURCES
+    if min(counts) < 0 or sum(counts) > max_resources:
+        return JsonResponse(
+            {"error": f"Expected 0 to {max_resources} hosts and networks"},
+            status=400,
+        )
+    reservations = [
+        {
+            "resource_type": "physical:host",
+            "allocations": [{"node_type": node_type}] * count,
+        }
+        for node_type, count in hosts
+    ]
     if networks:
         reservations.append(
             {"resource_type": "network", "allocations": [{}] * networks}
@@ -216,6 +230,28 @@ def allocations_estimate(request):
         data["remaining_sus"] = enforcer.get_remaining_balance(project.id)
         data["allocation_end"] = (approved or alloc).expiration_date
     return JsonResponse(data)
+
+
+@allow_cross_origin
+@require_GET
+def allocations_rates(request):
+    """Hourly SU rates by what they cover, leaving out per-user and project rates"""
+    scopes = ["region", "resource_type", "resource_class", "resource_name", "flavor_id"]
+    su_factors = ConfigVariable.objects.filter(
+        key="su_factor", username=None, project_charge_code=None
+    ).order_by(*scopes)
+    default = ConfigVariable.get_value("su_factor")
+    return JsonResponse(
+        {
+            "default_su_factor": (
+                DEFAULT_SU_FACTOR if default is None else float(default)
+            ),
+            "rates": [
+                {**{f: getattr(v, f) for f in scopes}, "su_factor": float(v.value)}
+                for v in su_factors
+            ],
+        }
+    )
 
 
 HISTORY_PAGE_SIZE = 1000

@@ -335,6 +335,7 @@ OIDC_EXEMPT_URLS = [
     "site_header",
     "allocations_summary",
     "allocations_estimate",
+    "allocations_rates",
 ]
 LOGOUT_REDIRECT_URL = os.environ.get("LOGOUT_REDIRECT_URL")
 # This should match the value of SSO Session Idle for the portal client in Keycloak
@@ -759,6 +760,10 @@ ALLOCATIONS_BALANCE_SERVICE_ROOT_URL = os.environ.get(
 )
 PROJECT_ALLOCATION_DETAILS_TOKEN = os.environ.get(
     "PROJECT_ALLOCATION_DETAILS_TOKEN", None
+)
+# Most hosts and networks one SU estimate request may price, in total
+ALLOCATIONS_ESTIMATE_MAX_RESOURCES = int(
+    os.environ.get("ALLOCATIONS_ESTIMATE_MAX_RESOURCES", 200)
 )
 
 # check if balance URL starts with https://www.chameleoncloud.org and https://chameleoncloud.org.

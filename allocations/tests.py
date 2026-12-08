@@ -838,3 +838,40 @@ class DiscoveryApiTests(TestCase):
     def test_estimate_rejects_bad_params(self):
         self.assertEqual(self._estimate(hours="a day").status_code, 400)
         self.assertEqual(self._estimate(host="compute_skylake").status_code, 400)
+
+    def test_estimate_limits_counts(self):
+        with self.settings(ALLOCATIONS_ESTIMATE_MAX_RESOURCES=3):
+            response = self._estimate(host="compute_skylake:2", networks=1)
+            self.assertEqual(response.status_code, 200)
+            for host, networks in [
+                (["compute_skylake:2", "gpu_rtx_6000:2"], 0),
+                (["compute_skylake:-9", "gpu_rtx_6000:10"], 0),
+                (["compute_skylake:1"], -1),
+            ]:
+                response = self._estimate(host=host, networks=networks)
+                self.assertEqual(response.status_code, 400, (host, networks))
+
+    def test_rates_lists_general_rates(self):
+        for value, scope in [
+            (0.5, {"region": "CHI@UC", "resource_type": "network"}),
+            (2, {"resource_class": "gpu_rtx_6000"}),
+            (9, {"project_charge_code": "CHI-123456"}),
+            (8, {"username": "alice"}),
+        ]:
+            ConfigVariable.objects.create(key="su_factor", value=value, **scope)
+        self.client.logout()
+        response = self.client.get(reverse("allocations_rates"))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["default_su_factor"], 1)
+        self.assertEqual(
+            [
+                (r["region"], r["resource_type"], r["resource_class"], r["su_factor"])
+                for r in data["rates"]
+            ],
+            [
+                (None, None, "gpu_rtx_6000", 2),
+                (None, "virtual:floatingip", None, 0),
+                ("CHI@UC", "network", None, 0.5),
+            ],
+        )
