@@ -98,6 +98,11 @@ urlpatterns = [
         allocations_views.allocations_estimate,
         name="allocations_estimate",
     ),
+    path(
+        "api/allocations/rates/",
+        allocations_views.allocations_rates,
+        name="allocations_rates",
+    ),
     path("trovi-launcher/", include("trovi_launcher.urls")),
     # mailing list resource for mailman autosubscribe
     path(
