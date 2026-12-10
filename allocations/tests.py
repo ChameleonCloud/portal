@@ -487,7 +487,10 @@ class WarningTests(TestCase):
 ORIGIN = "https://discover.chameleoncloud.org"
 
 
-@override_settings(SITE_HEADER_ALLOWED_ORIGINS=["https://*.chameleoncloud.org"])
+@override_settings(
+    SITE_HEADER_ALLOWED_ORIGINS=["https://*.chameleoncloud.org"],
+    AUTHENTICATION_BACKENDS=["django.contrib.auth.backends.ModelBackend"],
+)
 class DiscoveryApiTests(TestCase):
     def setUp(self):
         self.now = timezone.now().replace(microsecond=0)
