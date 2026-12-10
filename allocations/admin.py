@@ -10,7 +10,8 @@ from django.utils.safestring import mark_safe
 from django.urls import reverse
 
 from balance_service.utils import su_calculators
-from projects.models import PITier, Project, ResourceGroup, Tier
+from projects.admin import pi_tier_html
+from projects.models import Project, ResourceGroup, Tier
 from util.keycloak_client import KeycloakClient
 
 from .models import Allocation, Charge
@@ -166,23 +167,13 @@ class AllocationAdmin(admin.ModelAdmin):
             <td><b>Country</b></td><td>{country}</td>
         </tr>
         <tr>
-            <td><b>Tier</b></td><td>{self._pi_tier(obj)}</td>
+            <td><b>Tier</b></td><td>{pi_tier_html(obj.project)}</td>
         </tr>
         <tr>
             <td><b>Other Projects</b></td><td>{self._pi_other_projects(obj)}</td>
         </tr>
         </table>
         """)
-
-    def _pi_tier(self, obj):
-        pi_tier = PITier.objects.filter(pi=obj.project.pi_id).first()
-        if not pi_tier:
-            url = reverse("admin:projects_pitier_add") + f"?pi={obj.project.pi_id}"
-            return format_html('None <a href="{}">(set)</a>', url)
-        url = reverse("admin:projects_pitier_change", args=[pi_tier.pk])
-        return format_html(
-            '<a href="{}">{}</a><div>{}</div>', url, pi_tier.tier, pi_tier.comment
-        )
 
     def project_info(self, obj):
         fundings = "</li><li>".join(str(f) for f in obj.project.project_funding.all())

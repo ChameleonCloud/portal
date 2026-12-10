@@ -562,16 +562,19 @@ class TierTests(TestCase):
         self.assertEqual(self._caps(allocation), (None, 20000, 3000, 6000))
         self.assertEqual(self._groups(allocation), set())
 
-    def _approve(self, allocation, tier):
-        tier_id = tier.id if tier else None
+    def _login_staff(self, username):
         staff = get_user_model().objects.create_superuser(
-            username=f"staff{tier_id}", password="pw"
+            username=username, password="pw"
         )
         self.client.force_login(staff)
         # The OIDC middleware sends sessions without an unexpired token to log in
         session = self.client.session
         session["oidc_token_expiration"] = time.time() + 3600
         session.save()
+
+    def _approve(self, allocation, tier):
+        tier_id = tier.id if tier else None
+        self._login_staff(f"staff{tier_id}")
         payload = {
             "id": allocation.id,
             "status": "approved",
@@ -620,6 +623,44 @@ class TierTests(TestCase):
             (None, 1500, 2500),
         )
         self.assertEqual(self.project.tier, self.bronze)
+
+    def test_project_admin_shows_lease_limits(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold, comment="Many papers")
+        now = timezone.now()
+        allocation = self.project.allocations.create(
+            status="active",
+            date_requested=now,
+            start_date=now - timedelta(days=1),
+            expiration_date=now + timedelta(days=30),
+            su_requested=30000,
+            su_allocated=30000,
+            tier=self.gold,
+            max_pending_sus=6000,
+            max_active_sus=12000,
+        )
+        allocation.resource_groups.add(self.h100)
+        Charge.objects.create(
+            allocation=allocation,
+            user=self.pi,
+            region_name="CHI@UC",
+            resource_id="r1",
+            resource_type="physical:host",
+            start_time=now + timedelta(days=1),
+            end_time=now + timedelta(days=2),
+            hourly_cost=100,
+        )
+        self._login_staff("staff")
+        response = self.client.get(
+            reverse("admin:projects_project_change", args=[self.project.id])
+        )
+        for text in [
+            "<td><b>Tier</b></td><td>Gold</td>",
+            "<td><b>Active leases</b></td><td>0.00 of 12,000 SUs</td>",
+            "<td><b>Pending leases</b></td><td>2,400.00 of 6,000 SUs</td>",
+            "<td><b>Resource groups</b></td><td>H100</td>",
+            "Many papers",
+        ]:
+            self.assertContains(response, text)
 
 
 ORIGIN = "https://discover.chameleoncloud.org"
