@@ -87,6 +87,7 @@ def get_token(token, is_admin=False):
             "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
             "scope": " ".join(scopes),
         },
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.created)
     return res.json()
@@ -104,21 +105,28 @@ def list_artifacts(token, sort_by="-updated_at", after=None, limit=None):
                 after=after,
                 limit=limit,
             ),
-        )
+        ),
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.ok)
     return res.json()["artifacts"]
 
 
 def list_tags(token=None):
-    res = requests.get(url_with_token("/meta/tags/", token))
+    res = requests.get(
+        url_with_token("/meta/tags/", token), timeout=settings.TROVI_API_TIMEOUT
+    )
     check_status(res, requests.codes.ok)
     return res.json()["tags"]
 
 
 def create_tag(token, tag):
     json_data = {"tag": tag}
-    res = requests.post(url_with_token("/meta/tags/", token), json=json_data)
+    res = requests.post(
+        url_with_token("/meta/tags/", token),
+        json=json_data,
+        timeout=settings.TROVI_API_TIMEOUT,
+    )
     check_status(res, requests.codes.created)
     return res.json()["tag"]
 
@@ -235,7 +243,7 @@ def portal_artifact_to_trovi(portal_artifact, prompt_input=False):
 def get_artifact(token, artifact_id):
     artifact = Artifact.objects.get(pk=artifact_id)
     url = url_with_token(f"/artifacts/{artifact.trovi_uuid}/", token)
-    res = requests.get(url)
+    res = requests.get(url, timeout=settings.TROVI_API_TIMEOUT)
     check_status(res, requests.codes.ok)
     return res.json()
 
@@ -247,7 +255,7 @@ def get_artifact_by_trovi_uuid(artifact_id, token=None, sharing_key=None):
         )
     else:
         url = url_with_token(f"/artifacts/{artifact_id}/", token)
-    res = requests.get(url)
+    res = requests.get(url, timeout=settings.TROVI_API_TIMEOUT)
     check_status(res, requests.codes.ok)
     return res.json()
 
@@ -270,7 +278,9 @@ def create_new_artifact(token, artifact_data, force=False):
     if force:
         query["force"] = True
     res = requests.post(
-        url_with_token("/artifacts/", token, query=query), json=artifact_data
+        url_with_token("/artifacts/", token, query=query),
+        json=artifact_data,
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.created)
     return res.json()
@@ -285,6 +295,7 @@ def patch_artifact(token, artifact_uuid, patches, force=False):
     res = requests.patch(
         url_with_token(f"/artifacts/{artifact_uuid}/", token, query=query),
         json=json_data,
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.ok)
     return res.json()
@@ -304,6 +315,7 @@ def create_version(
     res = requests.post(
         url_with_token(f"/artifacts/{trovi_artifact_uuid}/versions/", token) + force,
         json=json_data,
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.created)
     return res.json()
@@ -312,6 +324,7 @@ def create_version(
 def delete_version(token, trovi_artifact_uuid, slug):
     res = requests.delete(
         url_with_token(f"/artifacts/{trovi_artifact_uuid}/versions/{slug}/", token),
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.no_content)
 
@@ -333,7 +346,8 @@ def increment_metric_count(
                 f"/artifacts/{artifact_id}/versions/{version_slug}/metrics/",
                 admin_token,
                 query=query,
-            )
+            ),
+            timeout=settings.TROVI_API_TIMEOUT,
         )
         check_status(res, requests.codes.no_content)
     except TroviException as e:
@@ -344,7 +358,9 @@ def increment_metric_count(
 def add_role(token, artifact_id, user, role):
     json_data = {"user": user, "role": role}
     res = requests.post(
-        url_with_token(f"/artifacts/{artifact_id}/roles/", token), json=json_data
+        url_with_token(f"/artifacts/{artifact_id}/roles/", token),
+        json=json_data,
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.no_content)
     return None
@@ -353,7 +369,8 @@ def add_role(token, artifact_id, user, role):
 def remove_role(token, artifact_id, user, role):
     res = requests.delete(
         url_with_token(f"/artifacts/{artifact_id}/roles", token)
-        + f"&user={user}&role={role}"
+        + f"&user={user}&role={role}",
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.no_content)
     return None
@@ -403,7 +420,10 @@ def get_contents_url_info(token, contents_urn, sharing_key=None):
     query = {"urn": contents_urn}
     if sharing_key:
         query["sharing_key"] = sharing_key
-    res = requests.get(url_with_token("/contents/", token, query=query))
+    res = requests.get(
+        url_with_token("/contents/", token, query=query),
+        timeout=settings.TROVI_API_TIMEOUT,
+    )
     check_status(res, requests.codes.ok)
     return res.json()
 
@@ -451,6 +471,7 @@ def migrate_to_zenodo(token, artifact_uuid, slug):
     res = requests.post(
         url_with_token(f"/artifacts/{artifact_uuid}/versions/{slug}/migration/", token),
         json={"backend": "zenodo"},
+        timeout=settings.TROVI_API_TIMEOUT,
     )
     check_status(res, requests.codes.accepted)
     return res.json()
@@ -461,5 +482,8 @@ def to_user_urn(username):
 
 
 def delete_artifact(token, artifact_uuid):
-    res = requests.delete(url_with_token(f"/artifacts/{artifact_uuid}/", token))
+    res = requests.delete(
+        url_with_token(f"/artifacts/{artifact_uuid}/", token),
+        timeout=settings.TROVI_API_TIMEOUT,
+    )
     check_status(res, requests.codes.no_content)

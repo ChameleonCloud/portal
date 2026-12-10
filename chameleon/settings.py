@@ -100,6 +100,7 @@ TROVI_API_BASE_URL = os.getenv(
 TROVI_DASHBOARD_URL_BASE = os.getenv(
     "TROVI_DASHBOARD_URL_BASE", "https://trovi.chameleoncloud.org/dashboard/"
 )
+TROVI_API_TIMEOUT = int(os.getenv("TROVI_API_TIMEOUT", "30"))
 SITE_HEADER_ALLOWED_ORIGINS = os.getenv(
     "SITE_HEADER_ALLOWED_ORIGINS", "https://*.chameleoncloud.org"
 ).split(",")
