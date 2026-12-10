@@ -58,8 +58,8 @@ class MaxPendingSUsError(EnforcementException):
 
 class MaxActiveSUsError(EnforcementException):
     msg_fmt = (
-        "Project %(project)s would have %(sus).2f SUs in leases running at "
-        "%(time)s, more than the limit of %(limit)s"
+        "Project %(project)s would have %(sus).2f SUs left in active leases, "
+        "more than the limit of %(limit)s"
     )
 
 

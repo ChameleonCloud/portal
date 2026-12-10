@@ -17,7 +17,6 @@ import collections
 import datetime
 import json
 import logging
-import math
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -539,43 +538,23 @@ class UsageEnforcer(object):
                     )
 
     def _check_su_limits(self, lease, lease_eval, alloc, exclude_reservation_ids=()):
-        now = timezone.now()
-        start = max(now, self._date_from_string(lease["start_date"]))
-        end = self._date_from_string(lease["end_date"])
-        active_by = now + datetime.timedelta(
-            seconds=settings.ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS
+        charges = list(
+            Charge.objects.filter(
+                allocation__project=lease_eval.project, end_time__gt=timezone.now()
+            )
         )
-        before, after = [], [(start, end, lease_eval.total_su_factor)]
-        for c in Charge.objects.filter(
-            allocation__project=lease_eval.project, end_time__gt=now
-        ):
-            # Leases count the SUs they have left to charge, so a running lease
-            # counts from now
-            charge = (max(c.start_time, now), c.end_time, c.hourly_cost)
-            before.append(charge)
-            if c.resource_id not in exclude_reservation_ids:
-                after.append(charge)
-
-        def usage(leases):
-            leases = [(s, e, cost * dt_hours(e - s)) for s, e, cost in leases]
-            # fsum doesn't depend on order, so moving a lease compares equal
-            pending = math.fsum(sus for s, _, sus in leases if s > active_by)
-            # Sweep the lease's window, summing the SUs of leases running at
-            # each change. Ends sort before starts at the same time.
-            events = []
-            for s, e, sus in leases:
-                if s < end and e > start:
-                    events += [(max(s, start), sus), (e, -sus)]
-            held = peak = 0
-            peak_time = None
-            for time, change in sorted(events):
-                held += change
-                if held > peak:
-                    peak, peak_time = held, time
-            return pending, peak, peak_time
-
-        pending, peak, peak_time = usage(after)
-        pending_before, peak_before, _ = usage(before)
+        new_charge = Charge(
+            start_time=self._date_from_string(lease["start_date"]),
+            end_time=self._date_from_string(lease["end_date"]),
+            hourly_cost=lease_eval.total_su_factor,
+        )
+        active_before, pending_before = su_calculators.get_active_and_pending_sus(
+            charges
+        )
+        active, pending = su_calculators.get_active_and_pending_sus(
+            [new_charge]
+            + [c for c in charges if c.resource_id not in exclude_reservation_ids]
+        )
         project = lease_eval.project.charge_code
         # A project already over a cap, e.g. after it was lowered, can still
         # make changes that don't add to it
@@ -583,12 +562,9 @@ class UsageEnforcer(object):
             raise exceptions.MaxPendingSUsError(
                 project=project, sus=pending, limit=alloc.max_pending_sus
             )
-        if peak > alloc.max_active_sus and peak > peak_before:
+        if active > alloc.max_active_sus and active > active_before:
             raise exceptions.MaxActiveSUsError(
-                project=project,
-                sus=peak,
-                time=f"{peak_time:%Y-%m-%d %H:%M} UTC",
-                limit=alloc.max_active_sus,
+                project=project, sus=active, limit=alloc.max_active_sus
             )
 
     def _check_alloc_expiration_date(self, lease, alloc, approved_alloc):

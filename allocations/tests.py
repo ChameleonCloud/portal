@@ -844,6 +844,8 @@ class DiscoveryApiTests(TestCase):
         self.assertContains(response, "Ends in 3\xa0hours")
         self.assertContains(response, "4 used")
         self.assertContains(response, "6 encumbered")
+        self.assertContains(response, "6 / 6,000 in active leases")
+        self.assertContains(response, "24 / 3,000 in pending leases")
         my_lease, later_lease, _ = project["leases"]
         self.assertEqual((my_lease["used_sus"], my_lease["encumbered_sus"]), (4, 6))
         self.assertEqual(
@@ -969,6 +971,23 @@ class DiscoveryApiTests(TestCase):
         self.assertEqual(data["remaining_sus"], 990)
         self.assertEqual(
             parse_datetime(data["allocation_end"]), self.allocation.expiration_date
+        )
+
+    def test_estimate_includes_lease_limits(self):
+        self._charge("r1", start=-2, end=3, hourly_cost=2)
+        self._charge("r2", start=24, end=48, hourly_cost=1)
+        data = self._estimate(project="CHI-123456").json()
+        self.assertEqual(
+            [
+                data[key]
+                for key in [
+                    "active_sus",
+                    "max_active_sus",
+                    "pending_sus",
+                    "max_pending_sus",
+                ]
+            ],
+            [6, 6000, 24, 3000],
         )
 
     def test_estimate_rejects_other_projects(self):

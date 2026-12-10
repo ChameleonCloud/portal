@@ -18,6 +18,10 @@
       {% for other in project.other_allocations %}
       <div class="small text-muted">+ {{ other.status }} allocation</div>
       {% endfor %}
+      {% if project.limits %}
+      <div class="small text-muted"><span data-toggle="tooltip" title="SUs left in the project's active leases, of the most it can have. Leases about to start count as active.">{{ project.limits.active_sus|floatformat:"-1g" }} / {{ project.limits.max_active_sus|floatformat:"-1g" }} in active leases</span></div>
+      <div class="small text-muted"><span data-toggle="tooltip" title="SUs in the project's leases that haven't started, of the most it can have booked ahead.">{{ project.limits.pending_sus|floatformat:"-1g" }} / {{ project.limits.max_pending_sus|floatformat:"-1g" }} in pending leases</span></div>
+      {% endif %}
     </td>
     <td class="text-nowrap">
       {% if a.end %}

@@ -1968,15 +1968,13 @@ class BalanceServiceAPITest(TestCase):
             CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(days=1), days=3
         )
         self.assertEqual(response.status_code, 204)
-        tomorrow = self.utcnow + timedelta(days=1)
-        self.assertEqual(self._book(GPU_HOST, start=tomorrow).status_code, 204)
-        response = self._book(CPU_HOST, start=tomorrow)
         self._assert_denied(
-            response,
-            "Project CHI-123456 would have 216.00 SUs in leases running at "
-            f"{tomorrow:%Y-%m-%d %H:%M} UTC, more than the limit of 200",
+            self._book(CPU_HOST, GPU_HOST),
+            "Project CHI-123456 would have 216.00 SUs left in active leases, "
+            "more than the limit of 200",
         )
-        response = self._book(CPU_HOST, start=tomorrow + timedelta(days=1))
+        tomorrow = self.utcnow + timedelta(days=1)
+        response = self._book(CPU_HOST, GPU_HOST, start=tomorrow)
         self.assertEqual(response.status_code, 204)
 
     def test_check_update_does_not_count_lease_twice(self):
@@ -1992,13 +1990,10 @@ class BalanceServiceAPITest(TestCase):
         )
         self.assertEqual(response.status_code, 204)
 
-    def test_check_update_denies_extension_into_pending_leases(self):
+    def test_check_update_limits_active_sus(self):
         self._cap_sus()
-        tomorrow = self.utcnow + timedelta(days=1)
-        response = self._book(CPU_HOST, GPU_HOST, start=tomorrow)
-        self.assertEqual(response.status_code, 204)
         lease = self._host_lease(
-            CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(hours=1)
+            CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(hours=1), days=2
         )
         response = self._create_and_extend(lease, days=1)
         self._assert_denied(response, "would have 213.00 SUs .* limit of 200")

@@ -1,3 +1,7 @@
+import math
+from datetime import timedelta
+
+from django.conf import settings
 from django.utils import timezone
 from django.db import models
 from django.db.models import (
@@ -35,6 +39,38 @@ def get_total_sus(charge):
     time_diff = (charge.end_time - charge.start_time).total_seconds()
     total_sus = round(time_diff / 3600.0 * charge.hourly_cost, 2)
     return max(total_sus, 0.0)
+
+
+def get_active_and_pending_sus(charges):
+    """SUs left to charge in active leases and in leases that haven't started
+
+    Leases starting within ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS count as
+    active.
+    """
+    active_by = timezone.now() + timedelta(
+        seconds=settings.ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS
+    )
+    active, pending = [], []
+    for charge in charges:
+        sus = get_total_sus(charge) - get_used_sus(charge)
+        (pending if charge.start_time > active_by else active).append(sus)
+    # fsum doesn't depend on order, so moving a lease compares equal
+    return math.fsum(active), math.fsum(pending)
+
+
+def get_lease_limits(alloc):
+    """The project's active and pending lease SUs, with the allocation's caps"""
+    active, pending = get_active_and_pending_sus(
+        Charge.objects.filter(
+            allocation__project=alloc.project_id, end_time__gt=timezone.now()
+        )
+    )
+    return {
+        "active_sus": active,
+        "max_active_sus": alloc.max_active_sus,
+        "pending_sus": pending,
+        "max_pending_sus": alloc.max_pending_sus,
+    }
 
 
 def get_active_allocation(project):

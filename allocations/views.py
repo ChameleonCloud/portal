@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.timesince import timesince, timeuntil
 from django.views.decorators.http import require_GET
-from allocations.models import Charge
+from allocations.models import Allocation, Charge
 from balance_service.enforcement.usage_enforcement import (
     DEFAULT_SU_FACTOR,
     LeaseEval,
@@ -229,6 +229,7 @@ def allocations_estimate(request):
         approved = su_calculators.get_consecutive_approved_allocation(project, alloc)
         data["remaining_sus"] = enforcer.get_remaining_balance(project.id)
         data["allocation_end"] = (approved or alloc).expiration_date
+        data.update(su_calculators.get_lease_limits(alloc))
     return JsonResponse(data)
 
 
@@ -339,6 +340,9 @@ def usage(request):
         p["other_allocations"] = allocations[1:]
         if a and a["status"] == "active":
             p["sus_left"] = a["allocated"] - a["used"] - a["encumbered"]
+            p["limits"] = su_calculators.get_lease_limits(
+                Allocation.objects.filter(project=p["id"], status="active").first()
+            )
             days_left = a["end"] and (a["end"] - now).days
             if days_left is not None and 0 <= days_left < 30:
                 p["expires_in_days"] = days_left
