@@ -373,6 +373,7 @@ class ProjectAllocationMapper:
             alloc.tier_id = data["tierId"]
             alloc.max_pending_sus = data["maxPendingSus"]
             alloc.max_active_sus = data["maxActiveSus"]
+        if data.get("tierId"):
             # The project only keeps its own tier where it differs from its PI's
             project = alloc.project
             pi_tier = PITier.objects.filter(pi=project.pi_id).first()

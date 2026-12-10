@@ -563,8 +563,9 @@ class TierTests(TestCase):
         self.assertEqual(self._groups(allocation), set())
 
     def _approve(self, allocation, tier):
+        tier_id = tier.id if tier else None
         staff = get_user_model().objects.create_superuser(
-            username=f"staff{tier.id}", password="pw"
+            username=f"staff{tier_id}", password="pw"
         )
         self.client.force_login(staff)
         # The OIDC middleware sends sessions without an unexpired token to log in
@@ -581,7 +582,7 @@ class TierTests(TestCase):
             "end": "2027-06-07",
             "decisionSummary": "Approved.",
             "computeAllocated": 15000,
-            "tierId": tier.id,
+            "tierId": tier_id,
             "maxPendingSus": 1500,
             "maxActiveSus": 2500,
             "resourceGroupIds": [self.a100.id],
@@ -607,6 +608,18 @@ class TierTests(TestCase):
         self.assertEqual(self.project.tier, self.bronze)
         self._approve(allocation, self.gold)
         self.assertIsNone(self.project.tier)
+
+    def test_approval_without_tier_keeps_project_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        self.project.tier = self.bronze
+        self.project.save()
+        allocation = self._request_allocation()
+        self._approve(allocation, None)
+        self.assertEqual(
+            (allocation.tier, allocation.max_pending_sus, allocation.max_active_sus),
+            (None, 1500, 2500),
+        )
+        self.assertEqual(self.project.tier, self.bronze)
 
 
 ORIGIN = "https://discover.chameleoncloud.org"

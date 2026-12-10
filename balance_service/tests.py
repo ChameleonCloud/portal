@@ -2003,6 +2003,32 @@ class BalanceServiceAPITest(TestCase):
         response = self._create_and_extend(lease, days=1)
         self._assert_denied(response, "would have 213.00 SUs .* limit of 200")
 
+    def test_check_update_allows_shortening_pending_lease_over_cap(self):
+        lease = self._host_lease(
+            GPU_HOST, start=self.utcnow + timedelta(days=1), days=4
+        )
+        self.assertEqual(self._post("check_create", lease=lease).status_code, 204)
+        self._cap_sus()
+        response = self._post(
+            "check_update",
+            current_lease={**lease, "id": LEASE_ID, "status": "PENDING"},
+            lease={**lease, "end_date": lease["end_date"] - timedelta(days=1)},
+        )
+        self.assertEqual(response.status_code, 204)
+
+    def test_check_update_allows_shortening_active_lease_over_cap(self):
+        lease = self._host_lease(
+            GPU_HOST, GPU_HOST, CPU_HOST, start=self.utcnow - timedelta(hours=1), days=2
+        )
+        self.assertEqual(self._post("check_create", lease=lease).status_code, 204)
+        self._cap_sus()
+        response = self._post(
+            "check_update",
+            current_lease={**lease, "id": LEASE_ID, "status": "ACTIVE"},
+            lease={**lease, "end_date": lease["end_date"] - timedelta(hours=6)},
+        )
+        self.assertEqual(response.status_code, 204)
+
     def test_on_end_frees_pending_sus(self):
         self._cap_sus()
         tomorrow = self.utcnow + timedelta(days=1)
