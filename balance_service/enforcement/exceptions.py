@@ -51,15 +51,19 @@ class MaxLeaseUpdateWindowException(EnforcementException):
 
 class MaxPendingSUsError(EnforcementException):
     msg_fmt = (
-        "Project %(project)s would have %(sus).2f SUs in leases that have not "
-        "started, more than the limit of %(limit)s"
+        "Project %(project)s has %(current).2f SUs in pending leases, and this "
+        "would add %(added).2f, more than its limit of %(limit)s. Shorten or "
+        "delete pending leases, or ask for a higher limit at "
+        "https://chameleoncloud.org/user/help/"
     )
 
 
 class MaxActiveSUsError(EnforcementException):
     msg_fmt = (
-        "Project %(project)s would have %(sus).2f SUs left in active leases, "
-        "more than the limit of %(limit)s"
+        "Project %(project)s has %(current).2f SUs left in active leases, and "
+        "this would add %(added).2f, more than its limit of %(limit)s. Shorten "
+        "or end active leases, or ask for a higher limit at "
+        "https://chameleoncloud.org/user/help/"
     )
 
 

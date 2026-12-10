@@ -53,10 +53,10 @@ class Allocation(models.Model):
     ticket_id = models.CharField(max_length=100, null=True, blank=True)
     tier = models.ForeignKey(Tier, null=True, blank=True, on_delete=models.SET_NULL)
     max_pending_sus = models.PositiveIntegerField(
-        "Max SUs in leases not yet started", default=3000
+        "Max SUs in pending leases", default=3000
     )
     max_active_sus = models.PositiveIntegerField(
-        "Max SUs in leases running at once", default=6000
+        "Max SUs left in active leases", default=6000
     )
     limit_resources = models.BooleanField(
         "Limit leases to resource groups",

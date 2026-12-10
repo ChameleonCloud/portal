@@ -56,8 +56,8 @@ class Tier(models.Model):
 
     name = models.CharField(max_length=255, unique=True)
     su_allocated = models.PositiveIntegerField("SUs per allocation")
-    max_pending_sus = models.PositiveIntegerField("Max SUs in leases not yet started")
-    max_active_sus = models.PositiveIntegerField("Max SUs in leases running at once")
+    max_pending_sus = models.PositiveIntegerField("Max SUs in pending leases")
+    max_active_sus = models.PositiveIntegerField("Max SUs left in active leases")
     resource_groups = models.ManyToManyField(ResourceGroup, blank=True)
 
     def __str__(self) -> str:

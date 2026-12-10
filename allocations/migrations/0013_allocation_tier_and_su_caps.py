@@ -17,22 +17,22 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='allocation',
             name='max_active_sus',
-            field=models.PositiveIntegerField(default=20000, verbose_name='Max SUs in leases running at once'),
+            field=models.PositiveIntegerField(default=20000, verbose_name='Max SUs left in active leases'),
         ),
         migrations.AlterField(
             model_name='allocation',
             name='max_active_sus',
-            field=models.PositiveIntegerField(default=6000, verbose_name='Max SUs in leases running at once'),
+            field=models.PositiveIntegerField(default=6000, verbose_name='Max SUs left in active leases'),
         ),
         migrations.AddField(
             model_name='allocation',
             name='max_pending_sus',
-            field=models.PositiveIntegerField(default=20000, verbose_name='Max SUs in leases not yet started'),
+            field=models.PositiveIntegerField(default=20000, verbose_name='Max SUs in pending leases'),
         ),
         migrations.AlterField(
             model_name='allocation',
             name='max_pending_sus',
-            field=models.PositiveIntegerField(default=3000, verbose_name='Max SUs in leases not yet started'),
+            field=models.PositiveIntegerField(default=3000, verbose_name='Max SUs in pending leases'),
         ),
         migrations.AddField(
             model_name='allocation',

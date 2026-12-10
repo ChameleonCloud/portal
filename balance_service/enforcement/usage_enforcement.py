@@ -560,11 +560,17 @@ class UsageEnforcer(object):
         # make changes that don't add to it
         if pending > alloc.max_pending_sus and pending > pending_before:
             raise exceptions.MaxPendingSUsError(
-                project=project, sus=pending, limit=alloc.max_pending_sus
+                project=project,
+                current=pending_before,
+                added=pending - pending_before,
+                limit=alloc.max_pending_sus,
             )
         if active > alloc.max_active_sus and active > active_before:
             raise exceptions.MaxActiveSUsError(
-                project=project, sus=active, limit=alloc.max_active_sus
+                project=project,
+                current=active_before,
+                added=active - active_before,
+                limit=alloc.max_active_sus,
             )
 
     def _check_alloc_expiration_date(self, lease, alloc, approved_alloc):

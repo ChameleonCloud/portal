@@ -322,8 +322,8 @@ class AllocationAdmin(admin.ModelAdmin):
                     <tr><td>Compute Requested</td><td>{obj.su_requested}</td></tr>
                     <tr><td>Tier</td><td><select id="alloc-tier"><option value="" data-pending="{default_pending}" data-active="{default_active}">None (defaults)</option>{tier_options}</select></td></tr>
                     <tr><td>Compute Allocated</td><td><input type="number" value="{obj.su_requested}" id="alloc-compute-allocated"></input></td></tr>
-                    <tr><td>Max SUs in leases not yet started</td><td><input type="number" min="0" value="{obj.max_pending_sus}" id="alloc-max-pending-sus"></input></td></tr>
-                    <tr><td>Max SUs in leases running at once</td><td><input type="number" min="0" value="{obj.max_active_sus}" id="alloc-max-active-sus"></input></td></tr>
+                    <tr><td>Max SUs in pending leases</td><td><input type="number" min="0" value="{obj.max_pending_sus}" id="alloc-max-pending-sus"></input></td></tr>
+                    <tr><td>Max SUs left in active leases</td><td><input type="number" min="0" value="{obj.max_active_sus}" id="alloc-max-active-sus"></input></td></tr>
                     <tr><td>Resource groups</td><td>{group_inputs}</td></tr>
                     <tr><td>Start Date</td><td><input id="alloc-start-date" type="date"></input></td></tr>
                     <tr><td>End Date</td><td><input id="alloc-end-date" type="date"></input></td></tr>

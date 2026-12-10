@@ -1946,8 +1946,10 @@ class BalanceServiceAPITest(TestCase):
         response = self._book(CPU_HOST, start=tomorrow + timedelta(days=2))
         self._assert_denied(
             response,
-            "Project CHI-123456 would have 120.00 SUs in leases that have not "
-            "started, more than the limit of 100",
+            "Project CHI-123456 has 96.00 SUs in pending leases, and this would "
+            "add 24.00, more than its limit of 100. Shorten or delete pending "
+            "leases, or ask for a higher limit at "
+            "https://chameleoncloud.org/user/help/",
         )
         self.assertEqual(self._book(CPU_HOST).status_code, 204)
 
@@ -1959,7 +1961,7 @@ class BalanceServiceAPITest(TestCase):
         later = self.utcnow + timedelta(minutes=40)
         response = self._book(CPU_HOST, GPU_HOST, start=later, days=2)
         self._assert_denied(
-            response, "would have 144.00 SUs in leases that have not started"
+            response, "has 0.00 SUs in pending leases, and this would add 144.00"
         )
 
     def test_check_create_limits_active_sus(self):
@@ -1970,8 +1972,10 @@ class BalanceServiceAPITest(TestCase):
         self.assertEqual(response.status_code, 204)
         self._assert_denied(
             self._book(CPU_HOST, GPU_HOST),
-            "Project CHI-123456 would have 216.00 SUs left in active leases, "
-            "more than the limit of 200",
+            "Project CHI-123456 has 144.00 SUs left in active leases, and this "
+            "would add 72.00, more than its limit of 200. Shorten or end active "
+            "leases, or ask for a higher limit at "
+            "https://chameleoncloud.org/user/help/",
         )
         tomorrow = self.utcnow + timedelta(days=1)
         response = self._book(CPU_HOST, GPU_HOST, start=tomorrow)
@@ -1996,7 +2000,7 @@ class BalanceServiceAPITest(TestCase):
             CPU_HOST, GPU_HOST, start=self.utcnow - timedelta(hours=1), days=2
         )
         response = self._create_and_extend(lease, days=1)
-        self._assert_denied(response, "would have 213.00 SUs .* limit of 200")
+        self._assert_denied(response, "has 141.00 SUs .* add 72.00, .* limit of 200")
 
     def test_check_update_allows_shortening_pending_lease_over_cap(self):
         lease = self._host_lease(
@@ -2050,7 +2054,7 @@ class BalanceServiceAPITest(TestCase):
             hourly_cost=4,
         )
         response = self._book(CPU_HOST, start=self.utcnow + timedelta(days=1))
-        self._assert_denied(response, "would have 120.00 SUs .* limit of 100")
+        self._assert_denied(response, "has 96.00 SUs .* add 24.00, .* limit of 100")
 
     def test_su_limits_default_for_new_allocations(self):
         self.allocation.su_allocated = 10000
@@ -2059,4 +2063,4 @@ class BalanceServiceAPITest(TestCase):
         response = self._book(*[GPU_HOST] * 8, start=tomorrow, days=7)
         self.assertEqual(response.status_code, 204)
         response = self._book(GPU_HOST, start=tomorrow + timedelta(days=7), days=7)
-        self._assert_denied(response, "would have 3024.00 SUs .* limit of 3000")
+        self._assert_denied(response, "has 2688.00 SUs .* add 336.00, .* limit of 3000")

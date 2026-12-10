@@ -19,8 +19,8 @@ class Migration(migrations.Migration):
                 ('id', models.AutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(max_length=255, unique=True)),
                 ('su_allocated', models.PositiveIntegerField(verbose_name='SUs per allocation')),
-                ('max_pending_sus', models.PositiveIntegerField(verbose_name='Max SUs in leases not yet started')),
-                ('max_active_sus', models.PositiveIntegerField(verbose_name='Max SUs in leases running at once')),
+                ('max_pending_sus', models.PositiveIntegerField(verbose_name='Max SUs in pending leases')),
+                ('max_active_sus', models.PositiveIntegerField(verbose_name='Max SUs left in active leases')),
             ],
         ),
         migrations.CreateModel(
