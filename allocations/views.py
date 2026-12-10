@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.timesince import timesince, timeuntil
 from django.views.decorators.http import require_GET
-from allocations.models import Charge
+from allocations.models import Allocation, Charge
 from balance_service.enforcement.usage_enforcement import (
     DEFAULT_SU_FACTOR,
     LeaseEval,
@@ -24,7 +24,7 @@ from balance_service.enforcement.usage_enforcement import (
 from balance_service.models import ConfigVariable
 from balance_service.utils import su_calculators
 from chameleon.decorators import allow_cross_origin
-from projects.models import Project
+from projects.models import Project, Tier
 from util.keycloak_client import KeycloakClient
 from util.project_allocation_mapper import ProjectAllocationMapper
 
@@ -229,6 +229,7 @@ def allocations_estimate(request):
         approved = su_calculators.get_consecutive_approved_allocation(project, alloc)
         data["remaining_sus"] = enforcer.get_remaining_balance(project.id)
         data["allocation_end"] = (approved or alloc).expiration_date
+        data.update(su_calculators.get_lease_limits(alloc))
     return JsonResponse(data)
 
 
@@ -339,6 +340,9 @@ def usage(request):
         p["other_allocations"] = allocations[1:]
         if a and a["status"] == "active":
             p["sus_left"] = a["allocated"] - a["used"] - a["encumbered"]
+            p["limits"] = su_calculators.get_lease_limits(
+                Allocation.objects.filter(project=p["id"], status="active").first()
+            )
             days_left = a["end"] and (a["end"] - now).days
             if days_left is not None and 0 <= days_left < 30:
                 p["expires_in_days"] = days_left
@@ -439,6 +443,13 @@ def approval(request):
                 data["computeAllocated"] = int(data["computeAllocated"])
             except ValueError:
                 errors["computeAllocated"] = "Compute Allocated must be a number."
+
+        if "tierId" in data:
+            if data["tierId"] and not Tier.objects.filter(pk=data["tierId"]).exists():
+                errors["tierId"] = "Tier does not exist."
+            for key in ["maxPendingSus", "maxActiveSus"]:
+                if not isinstance(data[key], int) or data[key] < 0:
+                    errors[key] = "SU caps must be numbers of at least 0."
 
         if not data["project"]:
             errors["project"] = "Project charge code is required."

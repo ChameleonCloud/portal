@@ -28,7 +28,7 @@ from allocations.models import Charge, ChargeBudget
 from balance_service.enforcement import exceptions
 from balance_service.models import ConfigVariable
 from balance_service.utils import su_calculators
-from projects.models import Project
+from projects.models import Project, ResourceGroup
 from projects.util import get_user_by_reference
 from util.keycloak_client import KeycloakClient
 
@@ -228,6 +228,8 @@ class UsageEnforcer(object):
         self._check_lease_duration(
             lease, lease_eval, lease["start_date"], lease["end_date"]
         )
+        self._check_resource_groups(lease, lease_eval, alloc)
+        self._check_su_limits(lease, lease_eval, alloc)
 
         # create new charges
         for reservation in lease["reservations"]:
@@ -311,6 +313,13 @@ class UsageEnforcer(object):
         )
         self._check_alloc_expiration_date(new_lease, alloc, approved_alloc)
         self._check_region_end_date(new_lease, new_lease_eval)
+        self._check_resource_groups(new_lease, new_lease_eval, alloc)
+        self._check_su_limits(
+            new_lease,
+            new_lease_eval,
+            alloc,
+            {r["id"] for r in old_lease["reservations"]},
+        )
         for reservation in new_lease["reservations"]:
             breakdown = self.get_reservation_breakdown(reservation, new_lease_eval)
             new_hourly_cost = breakdown_sus(breakdown)
@@ -513,6 +522,56 @@ class UsageEnforcer(object):
                             "permitted to reserve GPU nodes"
                         )
                     )
+
+    def _check_resource_groups(self, lease, lease_eval, alloc):
+        if not alloc.limit_resources:
+            return
+        allowed = {t for g in alloc.resource_groups.all() for t in g.node_types}
+        groups = {t: g for g in ResourceGroup.objects.all() for t in g.node_types}
+        for reservation in lease["reservations"]:
+            for resource in reservation["allocations"]:
+                node_type = resource.get("node_type")
+                if node_type in groups and node_type not in allowed:
+                    raise exceptions.ResourceGroupNotAllocatedError(
+                        project=lease_eval.project.charge_code,
+                        group=groups[node_type].name,
+                    )
+
+    def _check_su_limits(self, lease, lease_eval, alloc, exclude_reservation_ids=()):
+        charges = list(
+            Charge.objects.filter(
+                allocation__project=lease_eval.project, end_time__gt=timezone.now()
+            )
+        )
+        new_charge = Charge(
+            start_time=self._date_from_string(lease["start_date"]),
+            end_time=self._date_from_string(lease["end_date"]),
+            hourly_cost=lease_eval.total_su_factor,
+        )
+        active_before, pending_before = su_calculators.get_active_and_pending_sus(
+            charges
+        )
+        active, pending = su_calculators.get_active_and_pending_sus(
+            [new_charge]
+            + [c for c in charges if c.resource_id not in exclude_reservation_ids]
+        )
+        project = lease_eval.project.charge_code
+        # A project already over a cap, e.g. after it was lowered, can still
+        # make changes that don't add to it
+        if pending > alloc.max_pending_sus and pending > pending_before:
+            raise exceptions.MaxPendingSUsError(
+                project=project,
+                current=pending_before,
+                added=pending - pending_before,
+                limit=alloc.max_pending_sus,
+            )
+        if active > alloc.max_active_sus and active > active_before:
+            raise exceptions.MaxActiveSUsError(
+                project=project,
+                current=active_before,
+                added=active - active_before,
+                limit=alloc.max_active_sus,
+            )
 
     def _check_alloc_expiration_date(self, lease, alloc, approved_alloc):
         lease_end = self._convert_to_localtime(

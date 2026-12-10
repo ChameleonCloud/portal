@@ -13,7 +13,7 @@ from django.utils.html import strip_tags
 from djangoRT import rtModels, rtUtil
 import logging
 from balance_service.utils.su_calculators import project_balances
-from projects.models import Project
+from projects.models import PITier, Project
 from projects.models import Tag
 from pytas.http import TASClient
 from pytas.models import Project as tas_proj
@@ -182,6 +182,10 @@ class ProjectAllocationMapper:
     def save_allocation(self, alloc, project_charge_code, host):
         reformated_alloc = self.json_to_portal_alloc(alloc, project_charge_code)
         reformated_alloc.save()
+        if reformated_alloc.tier:
+            reformated_alloc.resource_groups.set(
+                reformated_alloc.tier.resource_groups.all()
+            )
         self._send_allocation_request_notification(
             project_charge_code, reformated_alloc
         )
@@ -365,7 +369,21 @@ class ProjectAllocationMapper:
             "computeAllocated",
         ]:
             setattr(alloc, allocation.JSON_TO_PORTAL_MAP[item], data[item])
+        if "tierId" in data:
+            alloc.tier_id = data["tierId"]
+            alloc.max_pending_sus = data["maxPendingSus"]
+            alloc.max_active_sus = data["maxActiveSus"]
+        if data.get("tierId"):
+            # The project only keeps its own tier where it differs from its PI's
+            project = alloc.project
+            pi_tier = PITier.objects.filter(pi=project.pi_id).first()
+            project.tier_id = (
+                None if pi_tier and pi_tier.tier_id == alloc.tier_id else alloc.tier_id
+            )
+            project.save()
         alloc.save()
+        if data.get("resourceGroupIds") is not None:
+            alloc.resource_groups.set(data["resourceGroupIds"])
         logger.info("Allocation model updated: data=%s", alloc.__dict__)
         # send email to PI
         email_args = {
@@ -423,6 +441,14 @@ class ProjectAllocationMapper:
             logger.error("Couldn't find project {} in portal".format(alloc["project"]))
         else:
             reformated_alloc["project_id"] = portal_project[0].id
+            tier = portal_project[0].effective_tier
+            if tier:
+                reformated_alloc.update(
+                    tier=tier,
+                    su_requested=tier.su_allocated,
+                    max_pending_sus=tier.max_pending_sus,
+                    max_active_sus=tier.max_active_sus,
+                )
         reformated_alloc["date_requested"] = datetime.now(timezone.utc)
         reformated_alloc["status"] = "pending"
 

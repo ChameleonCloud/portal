@@ -47,3 +47,25 @@ class MaxLeaseUpdateWindowException(EnforcementException):
         "Lease can only be extended within %(extension_window)s "
         "seconds of the leases current end time."
     )
+
+
+class MaxPendingSUsError(EnforcementException):
+    msg_fmt = (
+        "Project %(project)s has %(current).2f SUs in pending leases, and this "
+        "would add %(added).2f, more than its limit of %(limit)s. Shorten or "
+        "delete pending leases, or ask for a higher limit at "
+        "https://chameleoncloud.org/user/help/"
+    )
+
+
+class MaxActiveSUsError(EnforcementException):
+    msg_fmt = (
+        "Project %(project)s has %(current).2f SUs left in active leases, and "
+        "this would add %(added).2f, more than its limit of %(limit)s. Shorten "
+        "or end active leases, or ask for a higher limit at "
+        "https://chameleoncloud.org/user/help/"
+    )
+
+
+class ResourceGroupNotAllocatedError(EnforcementException):
+    msg_fmt = "Project %(project)s's allocation does not include %(group)s nodes."
