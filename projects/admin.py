@@ -25,6 +25,7 @@ from projects.user_publication.publications import (
 
 from allocations.models import Allocation
 from balance_service.models import ConfigVariable
+from balance_service.utils import su_calculators
 from projects.models import (
     AdminTag,
     ChameleonPublication,
@@ -33,13 +34,16 @@ from projects.models import (
     VenueEdition,
     Funding,
     Invitation,
+    PITier,
     Project,
+    ResourceGroup,
     ProjectAdminTag,
     Publication,
     PublicationCitation,
     PublicationQuery,
     PublicationSource,
     RawPublication,
+    Tier,
 )
 from projects.user_publication.utils import get_projects_for_author_names
 from projects.views import resend_invitation
@@ -162,6 +166,9 @@ class AllocationInline(admin.TabularInline):
         "expiration_date",
         "su_used",
         "su_allocated",
+        "tier",
+        "max_pending_sus",
+        "max_active_sus",
     ]
     readonly_fields = [
         "admin_link",
@@ -171,6 +178,9 @@ class AllocationInline(admin.TabularInline):
         "expiration_date",
         "su_used",
         "su_allocated",
+        "tier",
+        "max_pending_sus",
+        "max_active_sus",
     ]
 
     @admin.display(description="Allocation")
@@ -222,6 +232,17 @@ class ProjectAdminForm(forms.ModelForm):
         return super().save(commit)
 
 
+def pi_tier_html(project):
+    pi_tier = PITier.objects.filter(pi=project.pi_id).first()
+    if not pi_tier:
+        url = reverse("admin:projects_pitier_add") + f"?pi={project.pi_id}"
+        return format_html('None <a href="{}">(set)</a>', url)
+    url = reverse("admin:projects_pitier_change", args=[pi_tier.pk])
+    return format_html(
+        '<a href="{}">{}</a><div>{}</div>', url, pi_tier.tier, pi_tier.comment
+    )
+
+
 class ProjectAdmin(admin.ModelAdmin):
     form = ProjectAdminForm
     list_display = ["charge_code", "pi", "nickname", "title"]
@@ -238,6 +259,7 @@ class ProjectAdmin(admin.ModelAdmin):
         "charge_code_link",
         "automatically_tagged",
         "join_url",
+        "lease_limits",
     ]
     fields = [
         "charge_code_link",
@@ -246,6 +268,8 @@ class ProjectAdmin(admin.ModelAdmin):
         "description",
         "pi",
         "join_url",
+        "tier",
+        "lease_limits",
         "block_gpu",
     ]
 
@@ -259,6 +283,36 @@ class ProjectAdmin(admin.ModelAdmin):
     def join_url(self, obj):
         return format_html(
             '<a href="{}" target="_blank">Join Link</a>', obj.join_link.get_url()
+        )
+
+    @admin.display(description="Lease limits")
+    def lease_limits(self, obj):
+        rows = [("Allocation", "No active allocation")]
+        alloc = su_calculators.get_active_allocation(obj)
+        if alloc:
+            limits = su_calculators.get_lease_limits(alloc)
+            url = reverse("admin:allocations_allocation_change", args=[alloc.pk])
+            if alloc.limit_resources:
+                groups = ", ".join(g.name for g in alloc.resource_groups.all())
+            else:
+                groups = "Any node"
+            rows = [
+                ("Allocation", format_html('<a href="{}">{}</a>', url, alloc)),
+                ("Tier", alloc.tier or "None"),
+                (
+                    "Active leases",
+                    f"{limits['active_sus']:,.2f} of {limits['max_active_sus']:,} SUs",
+                ),
+                (
+                    "Pending leases",
+                    f"{limits['pending_sus']:,.2f} of {limits['max_pending_sus']:,} SUs",
+                ),
+                ("Resource groups", groups or "None"),
+            ]
+        rows.append(("PI tier", pi_tier_html(obj)))
+        return format_html(
+            "<table>{}</table>",
+            format_html_join("", "<tr><td><b>{}</b></td><td>{}</td></tr>", rows),
         )
 
     inlines = [
@@ -1008,8 +1062,27 @@ class VenueEditionAdmin(admin.ModelAdmin):
     inlines = [VenueEditionPublicationInline]
 
 
+class TierAdmin(admin.ModelAdmin):
+    list_display = ["name", "su_allocated", "max_pending_sus", "max_active_sus"]
+    filter_horizontal = ["resource_groups"]
+
+
+class ResourceGroupAdmin(admin.ModelAdmin):
+    list_display = ["name", "node_types"]
+
+
+class PITierAdmin(admin.ModelAdmin):
+    list_display = ["pi", "tier", "updated_at"]
+    list_filter = ["tier"]
+    search_fields = ["pi__username", "pi__email"]
+    raw_id_fields = ["pi"]
+
+
 admin.site.register(Publication, PublicationAdmin)
 admin.site.register(Project, ProjectAdmin)
+admin.site.register(Tier, TierAdmin)
+admin.site.register(PITier, PITierAdmin)
+admin.site.register(ResourceGroup, ResourceGroupAdmin)
 admin.site.register(AdminTag)
 admin.site.register(Invitation, InvitationAdmin)
 admin.site.register(ChameleonPublication, ChameleonPublicationAdmin)

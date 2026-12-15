@@ -1,18 +1,20 @@
+import json
 import logging
 import time
 
 from datetime import timedelta
 from unittest import mock
 
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.contrib.auth import get_user_model
 
 from balance_service.models import ConfigVariable
-from projects.models import Project
+from projects.models import PITier, Project, ResourceGroup, Tier
 from util.keycloak_client import KeycloakClient
+from util.project_allocation_mapper import ProjectAllocationMapper
 
 from allocations import tasks
 from allocations.models import Allocation, Charge
@@ -484,6 +486,183 @@ class WarningTests(TestCase):
         self.assertIsNone(self.test_allocation.low_allocation_warning_issued)
 
 
+class TierTests(TestCase):
+    def setUp(self):
+        self.pi = get_user_model().objects.create_user(username="pi")
+        self.project = Project.objects.create(
+            pi=self.pi,
+            title="Tier Project",
+            nickname="tier_project",
+            description="Project for tier tests.",
+            charge_code="CHI-123456",
+        )
+        self.gold = Tier.objects.create(
+            name="Gold", su_allocated=30000, max_pending_sus=6000, max_active_sus=12000
+        )
+        self.bronze = Tier.objects.create(
+            name="Bronze", su_allocated=10000, max_pending_sus=1000, max_active_sus=2000
+        )
+        self.h100 = ResourceGroup.objects.create(name="H100", node_types=["gpu_h100"])
+        self.a100 = ResourceGroup.objects.create(
+            name="A100", node_types=["gpu_a100_pcie"]
+        )
+        self.gold.resource_groups.add(self.h100)
+        for patcher in [
+            mock.patch.object(
+                ProjectAllocationMapper, "_send_allocation_request_notification"
+            ),
+            mock.patch.object(
+                ProjectAllocationMapper, "_send_allocation_decision_notification"
+            ),
+            mock.patch("util.project_allocation_mapper.rtUtil.DjangoRt"),
+        ]:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _request_allocation(self):
+        request = RequestFactory().get("/")
+        request.user = self.pi
+        ProjectAllocationMapper(request).save_allocation(
+            {
+                "computeRequested": 20000,
+                "justification": "More experiments.",
+                "requestorId": self.pi.id,
+            },
+            "CHI-123456",
+            "testserver",
+        )
+        return self.project.allocations.latest("id")
+
+    def _caps(self, allocation):
+        return (
+            allocation.tier,
+            allocation.su_requested,
+            allocation.max_pending_sus,
+            allocation.max_active_sus,
+        )
+
+    def _groups(self, allocation):
+        return set(allocation.resource_groups.all())
+
+    def test_request_copies_pi_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold, comment="Many papers")
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (self.gold, 30000, 6000, 12000))
+        self.assertEqual(self._groups(allocation), {self.h100})
+
+    def test_project_tier_overrides_pi_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        self.project.tier = self.bronze
+        self.project.save()
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (self.bronze, 10000, 1000, 2000))
+
+    def test_request_without_tier_gets_defaults(self):
+        allocation = self._request_allocation()
+        self.assertEqual(self._caps(allocation), (None, 20000, 3000, 6000))
+        self.assertEqual(self._groups(allocation), set())
+
+    def _login_staff(self, username):
+        staff = get_user_model().objects.create_superuser(
+            username=username, password="pw"
+        )
+        self.client.force_login(staff)
+        # The OIDC middleware sends sessions without an unexpired token to log in
+        session = self.client.session
+        session["oidc_token_expiration"] = time.time() + 3600
+        session.save()
+
+    def _approve(self, allocation, tier):
+        tier_id = tier.id if tier else None
+        self._login_staff(f"staff{tier_id}")
+        payload = {
+            "id": allocation.id,
+            "status": "approved",
+            "project": "CHI-123456",
+            "requestorId": self.pi.id,
+            "dateReviewed": "2026-12-07",
+            "start": "2026-12-07",
+            "end": "2027-06-07",
+            "decisionSummary": "Approved.",
+            "computeAllocated": 15000,
+            "tierId": tier_id,
+            "maxPendingSus": 1500,
+            "maxActiveSus": 2500,
+            "resourceGroupIds": [self.a100.id],
+        }
+        response = self.client.post(
+            reverse("allocations_admin:approval"),
+            json.dumps(payload),
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(response.json()["status"], "success")
+        allocation.refresh_from_db()
+        self.project.refresh_from_db()
+
+    def test_approval_sets_project_tier_only_where_it_differs_from_pi(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        allocation = self._request_allocation()
+        self._approve(allocation, self.bronze)
+        self.assertEqual(
+            (allocation.tier, allocation.max_pending_sus, allocation.max_active_sus),
+            (self.bronze, 1500, 2500),
+        )
+        self.assertEqual(self._groups(allocation), {self.a100})
+        self.assertEqual(self.project.tier, self.bronze)
+        self._approve(allocation, self.gold)
+        self.assertIsNone(self.project.tier)
+
+    def test_approval_without_tier_keeps_project_tier(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold)
+        self.project.tier = self.bronze
+        self.project.save()
+        allocation = self._request_allocation()
+        self._approve(allocation, None)
+        self.assertEqual(
+            (allocation.tier, allocation.max_pending_sus, allocation.max_active_sus),
+            (None, 1500, 2500),
+        )
+        self.assertEqual(self.project.tier, self.bronze)
+
+    def test_project_admin_shows_lease_limits(self):
+        PITier.objects.create(pi=self.pi, tier=self.gold, comment="Many papers")
+        now = timezone.now()
+        allocation = self.project.allocations.create(
+            status="active",
+            date_requested=now,
+            start_date=now - timedelta(days=1),
+            expiration_date=now + timedelta(days=30),
+            su_requested=30000,
+            su_allocated=30000,
+            tier=self.gold,
+            max_pending_sus=6000,
+            max_active_sus=12000,
+        )
+        allocation.resource_groups.add(self.h100)
+        Charge.objects.create(
+            allocation=allocation,
+            user=self.pi,
+            region_name="CHI@UC",
+            resource_id="r1",
+            resource_type="physical:host",
+            start_time=now + timedelta(days=1),
+            end_time=now + timedelta(days=2),
+            hourly_cost=100,
+        )
+        self._login_staff("staff")
+        response = self.client.get(
+            reverse("admin:projects_project_change", args=[self.project.id])
+        )
+        for text in [
+            "<td><b>Tier</b></td><td>Gold</td>",
+            "<td><b>Active leases</b></td><td>0.00 of 12,000 SUs</td>",
+            "<td><b>Pending leases</b></td><td>2,400.00 of 6,000 SUs</td>",
+            "<td><b>Resource groups</b></td><td>H100</td>",
+            "Many papers",
+        ]:
+            self.assertContains(response, text)
+
+
 ORIGIN = "https://discover.chameleoncloud.org"
 
 
@@ -706,6 +885,8 @@ class DiscoveryApiTests(TestCase):
         self.assertContains(response, "Ends in 3\xa0hours")
         self.assertContains(response, "4 used")
         self.assertContains(response, "6 encumbered")
+        self.assertContains(response, "6 / 6,000 in active leases")
+        self.assertContains(response, "24 / 3,000 in pending leases")
         my_lease, later_lease, _ = project["leases"]
         self.assertEqual((my_lease["used_sus"], my_lease["encumbered_sus"]), (4, 6))
         self.assertEqual(
@@ -831,6 +1012,23 @@ class DiscoveryApiTests(TestCase):
         self.assertEqual(data["remaining_sus"], 990)
         self.assertEqual(
             parse_datetime(data["allocation_end"]), self.allocation.expiration_date
+        )
+
+    def test_estimate_includes_lease_limits(self):
+        self._charge("r1", start=-2, end=3, hourly_cost=2)
+        self._charge("r2", start=24, end=48, hourly_cost=1)
+        data = self._estimate(project="CHI-123456").json()
+        self.assertEqual(
+            [
+                data[key]
+                for key in [
+                    "active_sus",
+                    "max_active_sus",
+                    "pending_sus",
+                    "max_pending_sus",
+                ]
+            ],
+            [6, 6000, 24, 3000],
         )
 
     def test_estimate_rejects_other_projects(self):

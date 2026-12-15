@@ -55,6 +55,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     inputEndDate.value = sixMonthsLater.toISOString().split('T')[0];
 
+    const tierSelect = document.getElementById("alloc-tier");
+    const inputComputeAllocated = document.getElementById("alloc-compute-allocated");
+    const inputMaxPendingSus = document.getElementById("alloc-max-pending-sus");
+    const inputMaxActiveSus = document.getElementById("alloc-max-active-sus");
+    const resourceGroups = document.getElementById("alloc-resource-groups");
+    tierSelect.addEventListener("change", function () {
+        const tier = tierSelect.selectedOptions[0].dataset;
+        if (tier.sus) {
+            inputComputeAllocated.value = tier.sus;
+        }
+        inputMaxPendingSus.value = tier.pending;
+        inputMaxActiveSus.value = tier.active;
+        if (resourceGroups) {
+            const groupIds = tier.groups ? tier.groups.split(",") : [];
+            resourceGroups.querySelectorAll("input").forEach(input => {
+                input.checked = groupIds.includes(input.value);
+            });
+        }
+    });
+
     // Handling for prefilled responses
     const decisionSummary = document.getElementById("idDecisionSummary")
 
@@ -113,7 +133,13 @@ document.addEventListener('DOMContentLoaded', () => {
             "start": inputStartDate.value,
             "end": inputEndDate.value,
             "decisionSummary": document.getElementById("idDecisionSummary").value,
-            "computeAllocated": parseInt(document.getElementById("alloc-compute-allocated").value),
+            "computeAllocated": parseInt(inputComputeAllocated.value),
+            "tierId": tierSelect.value ? parseInt(tierSelect.value) : null,
+            "maxPendingSus": parseInt(inputMaxPendingSus.value),
+            "maxActiveSus": parseInt(inputMaxActiveSus.value),
+            "resourceGroupIds": resourceGroups
+                ? Array.from(resourceGroups.querySelectorAll("input:checked"), i => parseInt(i.value))
+                : null,
             "project": document.getElementById("chargeCode").value,
             "requestorId": document.getElementById("requestorId").value,
             "id": document.getElementById("allocationId").value,

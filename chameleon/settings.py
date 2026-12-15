@@ -932,6 +932,11 @@ ENFORCEMENT_MAX_LEASE_LENGTH_SECONDS = int(
 ENFORCEMENT_LEASE_UPDATE_WINDOW_SECONDS = int(
     os.environ.get("ENFORCEMENT_LEASE_UPDATE_WINDOW_SECONDS", 60 * 60 * 48 * 2)
 )
+# Leases starting within this window count as active for enforcement
+# purposes to be nice
+ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS = int(
+    os.environ.get("ENFORCEMENT_ACTIVE_LEASE_BUFFER_SECONDS", 60 * 30)
+)
 
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
